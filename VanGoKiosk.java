@@ -7,6 +7,7 @@ import javafx.scene.web.WebView;
 import netscape.javascript.JSObject;
 
 import java.awt.*;
+import java.awt.geom.RoundRectangle2D;
 import java.io.File;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -43,8 +44,13 @@ public class VanGoKiosk extends JFrame {
     private List<Van> vans;
     private List<Schedule> schedules;
     private Schedule selectedSchedule;
+    private String selectedPassengerStop = "";
+    private double selectedStopFare = 0.0;
     private final List<Integer> currentSelectedSeats = new ArrayList<>();
     private final Map<String, Booking> bookingDatabase = new HashMap<>();
+
+    // Per-stop fare table from Ormoc Terminal (Stop Name -> Fare in PHP)
+    private final Map<String, Double> stopFares = new LinkedHashMap<>();
 
     private final DriverQueue driverQueue = new DriverQueue();
     private final Map<String, String> queueDates = new HashMap<>();
@@ -58,10 +64,12 @@ public class VanGoKiosk extends JFrame {
     private JLabel lblSelectedSeatsText, lblTotalFareText;
     private JLabel lblBreadcrumb;
 
-    private JLabel lblSumRef, lblSumDest, lblSumTime, lblSumVan, lblSumDriver, lblSumSeats, lblSumTotal;
+    private JLabel lblWelcomeActiveRoutes, lblWelcomeBoardingCount, lblWelcomeSeatsOpen;
+
+    private JLabel lblSumRef, lblSumDest, lblSumCorridor, lblSumTime, lblSumVan, lblSumDriver, lblSumSeats, lblSumTotal;
     private JTextField txtPassengerName, txtPassengerContact;
 
-    private DefaultTableModel modelSchedules, modelVans, modelDrivers, modelQueue, modelDispatch, modelDispatchLog;
+    private DefaultTableModel modelSchedules, modelVans, modelDrivers, modelQueue, modelDispatch, modelDispatchLog, modelStopFares;
     private JComboBox<String> cbAdminQueueRouteFilter;
 
     private DefaultTableModel modelDriverRouteQueue;
@@ -82,8 +90,59 @@ public class VanGoKiosk extends JFrame {
     private String generatedReferenceNumber = "";
 
     public VanGoKiosk() {
+        initStopFares();
         initData();
         initUI();
+    }
+
+    private void initStopFares() {
+        stopFares.clear();
+        // South Corridor (Ormoc -> Maasin)
+        stopFares.put("Albuera", 80.00);
+        stopFares.put("Baybay City", 180.00);
+        stopFares.put("Inopacan", 220.00);
+        stopFares.put("Hindang", 240.00);
+        stopFares.put("Hilongos", 260.00);
+        stopFares.put("Bato", 280.00);
+        stopFares.put("Matalom", 300.00);
+        stopFares.put("Maasin City", 350.00);
+
+        // East / North-East Corridor (Ormoc -> Tacloban)
+        stopFares.put("Kananga", 70.00);
+        stopFares.put("Capoocan", 130.00);
+        stopFares.put("Carigara", 150.00);
+        stopFares.put("Tunga", 180.00);
+        stopFares.put("Jaro", 200.00);
+        stopFares.put("Alangalang", 210.00);
+        stopFares.put("Santa Fe", 230.00);
+        stopFares.put("Palo", 240.00);
+        stopFares.put("Tanauan", 250.00);
+        stopFares.put("Tacloban City", 250.00);
+
+        // West / North-West & Biliran Corridors
+        stopFares.put("Merida", 90.00);
+        stopFares.put("Isabel", 120.00);
+        stopFares.put("Palompon", 160.00);
+        stopFares.put("Matag-ob", 90.00);
+        stopFares.put("Villaba", 140.00);
+        stopFares.put("Tabango", 180.00);
+        stopFares.put("San Isidro", 220.00);
+        stopFares.put("Calubian", 240.00);
+        stopFares.put("Leyte", 220.00);
+        stopFares.put("Biliran", 300.00);
+        stopFares.put("Naval", 350.00);
+    }
+
+    public double getFareForStop(String stopName) {
+        if (stopName == null || stopName.trim().isEmpty()) {
+            return 250.00;
+        }
+        for (Map.Entry<String, Double> entry : stopFares.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(stopName.trim())) {
+                return entry.getValue();
+            }
+        }
+        return estimateFareForDestination(stopName);
     }
 
     private String qKey(String dest, Van v) {
@@ -128,10 +187,10 @@ public class VanGoKiosk extends JFrame {
 
         String today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE);
 
-        Schedule s1 = new Schedule("SCH001", "Tacloban City", FILL_AND_DEPART_MODE, 250.00, v1);
-        Schedule s2 = new Schedule("SCH002", "Maasin City", FILL_AND_DEPART_MODE, 350.00, v2);
-        Schedule s3 = new Schedule("SCH003", "Baybay City", FILL_AND_DEPART_MODE, 180.00, v3);
-        Schedule s4 = new Schedule("SCH004", "Tacloban City", FILL_AND_DEPART_MODE, 250.00, v4);
+        Schedule s1 = new Schedule("SCH001", "Tacloban City", FILL_AND_DEPART_MODE, getFareForStop("Tacloban City"), v1);
+        Schedule s2 = new Schedule("SCH002", "Maasin City", FILL_AND_DEPART_MODE, getFareForStop("Maasin City"), v2);
+        Schedule s3 = new Schedule("SCH003", "Baybay City", FILL_AND_DEPART_MODE, getFareForStop("Baybay City"), v3);
+        Schedule s4 = new Schedule("SCH004", "Tacloban City", FILL_AND_DEPART_MODE, getFareForStop("Tacloban City"), v4);
 
         schedules.add(s1);
         schedules.add(s2);
@@ -154,7 +213,7 @@ public class VanGoKiosk extends JFrame {
     }
 
     private void initUI() {
-        setTitle("VANGO TERMINAL WAYFINDING KIOSK");
+        setTitle("VanGO — Terminal Wayfinding & Dispatch Kiosk");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(1280, 900);
         setMinimumSize(new Dimension(1024, 768));
@@ -174,6 +233,7 @@ public class VanGoKiosk extends JFrame {
         mainContainer.add(buildDriverDashboardView(), "DRIVER_DASHBOARD");
 
         add(mainContainer);
+        refreshWelcomeMetrics();
         cardLayout.show(mainContainer, "WELCOME");
     }
 
@@ -181,7 +241,10 @@ public class VanGoKiosk extends JFrame {
         renderScheduleCards();
         cardLayout.show(mainContainer, "SCHEDULE");
         if (regionalMapCanvas != null) {
-            SwingUtilities.invokeLater(() -> regionalMapCanvas.refreshMapLayout());
+            SwingUtilities.invokeLater(() -> {
+                renderScheduleCards();
+                regionalMapCanvas.refreshMapLayout();
+            });
         }
     }
 
@@ -193,8 +256,24 @@ public class VanGoKiosk extends JFrame {
                 new EmptyBorder(14, 28, 14, 28)
         ));
 
-        VanGoLogoPanel headerLogo = new VanGoLogoPanel(true);
-        headerLogo.setPreferredSize(new Dimension(150, 44));
+        VanGoLogoPanel headerLogo = new VanGoLogoPanel(true) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                double zoom = 1.25;
+                int w = getWidth();
+                int h = getHeight();
+                g2.translate(w / 2.0, h / 2.0);
+                g2.scale(zoom, zoom);
+                g2.translate(-w / 2.0, -h / 2.0);
+                super.paintComponent(g2);
+                g2.dispose();
+            }
+        };
+        headerLogo.setOpaque(false);
+        headerLogo.setPreferredSize(new Dimension(170, 50));
 
         JPanel textGroup = new JPanel();
         textGroup.setLayout(new BoxLayout(textGroup, BoxLayout.Y_AXIS));
@@ -218,7 +297,7 @@ public class VanGoKiosk extends JFrame {
 
         JPanel divider = new JPanel();
         divider.setBackground(BORDER_NEUTRAL);
-        divider.setPreferredSize(new Dimension(1, 40));
+        divider.setPreferredSize(new Dimension(1, 42));
         leftGroup.add(divider);
         leftGroup.add(textGroup);
 
@@ -230,7 +309,10 @@ public class VanGoKiosk extends JFrame {
         if (showHomeButton) {
             ClarityButton btnHome = new ClarityButton("← Start Over", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 13);
             btnHome.setPreferredSize(new Dimension(140, 40));
-            btnHome.addActionListener(e -> cardLayout.show(mainContainer, "WELCOME"));
+            btnHome.addActionListener(e -> {
+                refreshWelcomeMetrics();
+                cardLayout.show(mainContainer, "WELCOME");
+            });
             navBtns.add(btnHome);
         }
 
@@ -246,57 +328,173 @@ public class VanGoKiosk extends JFrame {
     }
 
     private JPanel createClarityCard() {
-        JPanel card = new JPanel();
-        card.setBackground(CARD_SURFACE);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER_NEUTRAL, 1, true),
-                new EmptyBorder(20, 20, 20, 20)
-        ));
-        return card;
+        return VanGoModernUI.createRoundedCard(20, 22);
     }
 
     private JTextField createClarityTextField() {
-        JTextField field = new JTextField();
-        field.setBackground(CARD_SURFACE);
-        field.setForeground(TEXT_PRIMARY);
-        field.setFont(VanGoTheme.body());
-        field.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER_NEUTRAL, 1, true),
-                new EmptyBorder(8, 12, 8, 12)
-        ));
-        return field;
+        return VanGoModernUI.createStyledTextField("");
     }
 
+    /**
+     * Wraps modal form panels inside a JScrollPane so tall forms (Register Van, Edit Van,
+     * Add Driver, Add Stop Fare, Customize Route Stops) can scroll smoothly on any screen height.
+     */
+    private JScrollPane wrapFormInScroll(JPanel form, int width, int maxHeight) {
+        form.setBorder(new EmptyBorder(4, 4, 8, 10));
+        JScrollPane scroll = new JScrollPane(form);
+        scroll.setPreferredSize(new Dimension(width, maxHeight));
+        scroll.setMaximumSize(new Dimension(width, maxHeight));
+        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
+        scroll.setBorder(null);
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        return scroll;
+    }
+
+    // ==================== PREMIUM WELCOME LANDING VIEW ====================
+
     private JPanel buildWelcomeView() {
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(BG_CANVAS);
+        JPanel root = new JPanel(new BorderLayout()) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth();
+                int h = getHeight();
+
+                GradientPaint gp = new GradientPaint(0, 0, new Color(0xF8FAFC), 0, h, new Color(0xEEF2F6));
+                g2.setPaint(gp);
+                g2.fillRect(0, 0, w, h);
+
+                RadialGradientPaint glow = new RadialGradientPaint(
+                        new Point(w / 2, (int) (h * 0.44)),
+                        Math.max(w, h) * 0.45f,
+                        new float[]{0.0f, 0.65f, 1.0f},
+                        new Color[]{
+                            new Color(234, 88, 12, 24),
+                            new Color(234, 88, 12, 8),
+                            new Color(248, 250, 252, 0)
+                        }
+                );
+                g2.setPaint(glow);
+                g2.fillRect(0, 0, w, h);
+
+                g2.setColor(new Color(15, 23, 42, 10));
+                g2.setStroke(new BasicStroke(1.2f));
+                g2.drawOval((int) (w * 0.5 - 460), (int) (h * 0.46 - 460), 920, 920);
+                g2.drawOval((int) (w * 0.5 - 620), (int) (h * 0.46 - 620), 1240, 1240);
+                g2.dispose();
+            }
+        };
 
         JPanel topBar = new JPanel(new BorderLayout());
-        topBar.setOpaque(false);
-        topBar.setBorder(new EmptyBorder(25, 40, 0, 40));
+        topBar.setBackground(new Color(255, 255, 255, 235));
+        topBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER_NEUTRAL),
+                new EmptyBorder(14, 36, 14, 36)
+        ));
 
-        JLabel brand = new JLabel("VANGO EXPRESS TERMINAL KIOSK SYSTEM");
+        JPanel leftBrand = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        leftBrand.setOpaque(false);
+
+        JLabel liveDot = new JLabel("●");
+        liveDot.setFont(VanGoTheme.font(12, Font.BOLD));
+        liveDot.setForeground(SEMANTIC_GO);
+
+        JLabel brand = new JLabel("VANGO EXPRESS TERMINAL  •  ORMOC HUB");
         brand.setFont(VanGoTheme.font(12, Font.BOLD));
-        brand.setForeground(TEXT_MUTED);
+        brand.setForeground(BRAND_NAVY);
 
-        ClarityButton btnStaff = new ClarityButton("Staff Portal Access", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 13);
-        btnStaff.setPreferredSize(new Dimension(170, 42));
+        leftBrand.add(liveDot);
+        leftBrand.add(brand);
+
+        JPanel rightActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 14, 0));
+        rightActions.setOpaque(false);
+
+        String todayLabel = LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, MMM dd, yyyy"));
+        JLabel dateBadge = createPillBadge(todayLabel.toUpperCase(), VanGoModernUI.SLATE_100, TEXT_MUTED);
+
+        ClarityButton btnStaff = new ClarityButton("Staff & Driver Portal", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 13);
+        btnStaff.setPreferredSize(new Dimension(186, 40));
         btnStaff.addActionListener(e -> cardLayout.show(mainContainer, "STAFF_GATEWAY"));
 
-        topBar.add(brand, BorderLayout.WEST);
-        topBar.add(btnStaff, BorderLayout.EAST);
+        rightActions.add(dateBadge);
+        rightActions.add(btnStaff);
+
+        topBar.add(leftBrand, BorderLayout.WEST);
+        topBar.add(rightActions, BorderLayout.EAST);
 
         JPanel centerWrapper = new JPanel(new GridBagLayout());
         centerWrapper.setOpaque(false);
+        centerWrapper.setBorder(new EmptyBorder(16, 32, 16, 32));
 
-        JPanel contentBox = new JPanel();
-        contentBox.setLayout(new BoxLayout(contentBox, BoxLayout.Y_AXIS));
-        contentBox.setOpaque(false);
+        JPanel heroColumn = new JPanel();
+        heroColumn.setLayout(new BoxLayout(heroColumn, BoxLayout.Y_AXIS));
+        heroColumn.setOpaque(false);
 
-        VanGoLogoPanel heroLogo = new VanGoLogoPanel(true);
-        heroLogo.setPreferredSize(new Dimension(400, 120));
-        heroLogo.setMaximumSize(new Dimension(400, 120));
-        heroLogo.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JPanel heroCard = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth();
+                int h = getHeight();
+                int arc = 26;
+
+                g2.setColor(new Color(15, 23, 42, 16));
+                g2.fill(new RoundRectangle2D.Float(4, 8, w - 8, h - 8, arc, arc));
+                g2.setColor(new Color(15, 23, 42, 10));
+                g2.fill(new RoundRectangle2D.Float(2, 4, w - 4, h - 4, arc, arc));
+
+                g2.setColor(CARD_SURFACE);
+                g2.fill(new RoundRectangle2D.Float(0, 0, w - 2, h - 4, arc, arc));
+
+                g2.setColor(BRAND_ORANGE);
+                g2.fill(new RoundRectangle2D.Float(w / 2f - 48, 0, 96, 5, 5, 5));
+
+                g2.setColor(BORDER_NEUTRAL);
+                g2.setStroke(new BasicStroke(1.2f));
+                g2.draw(new RoundRectangle2D.Float(0.6f, 0.6f, w - 3.2f, h - 5.2f, arc, arc));
+                g2.dispose();
+            }
+        };
+        heroCard.setOpaque(false);
+        heroCard.setLayout(new BoxLayout(heroCard, BoxLayout.Y_AXIS));
+        heroCard.setBorder(new EmptyBorder(32, 56, 34, 56));
+        heroCard.setMaximumSize(new Dimension(820, 520));
+        heroCard.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JPanel logoFrame = VanGoModernUI.createRoundedCard(14, 12, VanGoModernUI.SURFACE_ALT, BORDER_NEUTRAL, 1);
+        logoFrame.setLayout(new GridBagLayout());
+        logoFrame.setMaximumSize(new Dimension(340, 124));
+        logoFrame.setPreferredSize(new Dimension(340, 124));
+        logoFrame.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        VanGoLogoPanel heroLogo = new VanGoLogoPanel(false) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                double zoom = 1.48;
+                int w = getWidth();
+                int h = getHeight();
+                g2.translate(w / 2.0, h / 2.0);
+                g2.scale(zoom, zoom);
+                g2.translate(-w / 2.0, -h / 2.0);
+                super.paintComponent(g2);
+                g2.dispose();
+            }
+        };
+        heroLogo.setOpaque(false);
+        heroLogo.setPreferredSize(new Dimension(290, 96));
+        logoFrame.add(heroLogo);
+
+        JLabel eyebrow = createPillBadge("FILL-AND-DEPART EXPRESS BOARDING", VanGoModernUI.ORANGE_SOFT, BRAND_ORANGE);
+        eyebrow.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         JLabel lblTitle = new JLabel("Self-Service Ticket Kiosk");
         lblTitle.setFont(VanGoTheme.font(40, Font.BOLD));
@@ -304,34 +502,70 @@ public class VanGoKiosk extends JFrame {
         lblTitle.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         JLabel lblSubtitle = new JLabel(
-                "<html><div style='text-align:center; width:540px;'>Board the #1 queued van on your route — no fixed waiting clock; vans depart as soon as full.</div></html>");
-        lblSubtitle.setFont(VanGoTheme.font(16, Font.PLAIN));
+                "<html><div style='text-align:center; width:560px; line-height:1.5;'>"
+                + "Board the <b>#1 queued van</b> on your route with live GPS corridor previews. "
+                + "No fixed waiting clock — vans depart the moment seats are filled."
+                + "</div></html>");
+        lblSubtitle.setFont(VanGoTheme.font(15, Font.PLAIN));
         lblSubtitle.setForeground(TEXT_MUTED);
         lblSubtitle.setAlignmentX(Component.CENTER_ALIGNMENT);
 
+        JPanel stepsStrip = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 0));
+        stepsStrip.setOpaque(false);
+        stepsStrip.setAlignmentX(Component.CENTER_ALIGNMENT);
+        stepsStrip.setMaximumSize(new Dimension(660, 40));
+
+        stepsStrip.add(createStepChip("1", "Select Stop & Route"));
+        stepsStrip.add(createArrowLabel());
+        stepsStrip.add(createStepChip("2", "Pick Van Seat"));
+        stepsStrip.add(createArrowLabel());
+        stepsStrip.add(createStepChip("3", "Get Boarding Pass"));
+
         ClarityButton btnStart = new ClarityButton("START BOOKING  →", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 18);
-        btnStart.setPreferredSize(new Dimension(360, 62));
-        btnStart.setMaximumSize(new Dimension(360, 62));
+        btnStart.setPreferredSize(new Dimension(380, 62));
+        btnStart.setMaximumSize(new Dimension(380, 62));
         btnStart.setAlignmentX(Component.CENTER_ALIGNMENT);
         btnStart.addActionListener(e -> openScheduleView());
 
-        contentBox.add(heroLogo);
-        contentBox.add(Box.createRigidArea(new Dimension(0, 18)));
-        contentBox.add(lblTitle);
-        contentBox.add(Box.createRigidArea(new Dimension(0, 12)));
-        contentBox.add(lblSubtitle);
-        contentBox.add(Box.createRigidArea(new Dimension(0, 42)));
-        contentBox.add(btnStart);
+        heroCard.add(logoFrame);
+        heroCard.add(Box.createRigidArea(new Dimension(0, 16)));
+        heroCard.add(eyebrow);
+        heroCard.add(Box.createRigidArea(new Dimension(0, 10)));
+        heroCard.add(lblTitle);
+        heroCard.add(Box.createRigidArea(new Dimension(0, 10)));
+        heroCard.add(lblSubtitle);
+        heroCard.add(Box.createRigidArea(new Dimension(0, 20)));
+        heroCard.add(stepsStrip);
+        heroCard.add(Box.createRigidArea(new Dimension(0, 24)));
+        heroCard.add(btnStart);
 
-        centerWrapper.add(contentBox);
+        JPanel liveStrip = new JPanel(new GridLayout(1, 3, 18, 0));
+        liveStrip.setOpaque(false);
+        liveStrip.setMaximumSize(new Dimension(820, 106));
+        liveStrip.setPreferredSize(new Dimension(820, 106));
+        liveStrip.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JPanel footer = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        lblWelcomeActiveRoutes = new JLabel("3 Routes");
+        lblWelcomeBoardingCount = new JLabel("3 Vans");
+        lblWelcomeSeatsOpen = new JLabel("34 Seats");
+
+        liveStrip.add(createWelcomeMetricCard("ACTIVE CORRIDORS", lblWelcomeActiveRoutes, "Ormoc → Leyte & Biliran", BRAND_NAVY));
+        liveStrip.add(createWelcomeMetricCard("BOARDING NOW (#1)", lblWelcomeBoardingCount, "Immediate queue loading", SEMANTIC_GO));
+        liveStrip.add(createWelcomeMetricCard("AVAILABLE SEATS", lblWelcomeSeatsOpen, "Real-time seat inventory", BRAND_ORANGE));
+
+        heroColumn.add(heroCard);
+        heroColumn.add(Box.createRigidArea(new Dimension(0, 18)));
+        heroColumn.add(liveStrip);
+
+        centerWrapper.add(heroColumn);
+
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.CENTER, 16, 0));
         footer.setOpaque(false);
-        footer.setBorder(new EmptyBorder(0, 0, 30, 0));
+        footer.setBorder(new EmptyBorder(0, 0, 18, 0));
 
-        JLabel lblStatus = new JLabel("● TERMINAL KIOSK 01 ONLINE  •  FILL-AND-DEPART FCFS QUEUE ACTIVE");
+        JLabel lblStatus = new JLabel("● KIOSK TERMINAL 01 ONLINE   •   FCFS QUEUE ENGINE ACTIVE   •   PER-STOP FARE PRICING ENABLED");
         lblStatus.setFont(VanGoTheme.font(11, Font.BOLD));
-        lblStatus.setForeground(SEMANTIC_GO);
+        lblStatus.setForeground(TEXT_MUTED);
         footer.add(lblStatus);
 
         root.add(topBar, BorderLayout.NORTH);
@@ -341,14 +575,153 @@ public class VanGoKiosk extends JFrame {
         return root;
     }
 
+    private JLabel createPillBadge(String text, Color bg, Color fg) {
+        JLabel badge = new JLabel(text) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(bg);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 999, 999);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        badge.setOpaque(false);
+        badge.setFont(VanGoTheme.font(11, Font.BOLD));
+        badge.setForeground(fg);
+        badge.setBorder(new EmptyBorder(6, 14, 6, 14));
+        return badge;
+    }
+
+    private JPanel createStepChip(String num, String label) {
+        JPanel chip = new JPanel(new FlowLayout(FlowLayout.CENTER, 7, 4)) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(VanGoModernUI.SURFACE_ALT);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
+                g2.setColor(BORDER_NEUTRAL);
+                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
+                g2.dispose();
+            }
+        };
+        chip.setOpaque(false);
+        chip.setBorder(new EmptyBorder(2, 8, 2, 10));
+
+        JLabel badgeNum = new JLabel(num, SwingConstants.CENTER) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(BRAND_NAVY);
+                g2.fillOval(0, 0, getWidth(), getHeight());
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        badgeNum.setPreferredSize(new Dimension(20, 20));
+        badgeNum.setFont(VanGoTheme.font(11, Font.BOLD));
+        badgeNum.setForeground(Color.WHITE);
+
+        JLabel lbl = new JLabel(label);
+        lbl.setFont(VanGoTheme.font(12, Font.BOLD));
+        lbl.setForeground(BRAND_NAVY);
+
+        chip.add(badgeNum);
+        chip.add(lbl);
+        return chip;
+    }
+
+    private JLabel createArrowLabel() {
+        JLabel arrow = new JLabel("›");
+        arrow.setFont(VanGoTheme.font(18, Font.BOLD));
+        arrow.setForeground(TEXT_MUTED);
+        return arrow;
+    }
+
+    private JPanel createWelcomeMetricCard(String title, JLabel valueLabel, String sub, Color accent) {
+        JPanel card = VanGoModernUI.createRoundedCard(14, 16);
+        card.setLayout(new BorderLayout(12, 0));
+        card.setPreferredSize(new Dimension(0, 106));
+        card.setMinimumSize(new Dimension(0, 106));
+
+        JPanel bar = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(accent);
+                g2.fillRoundRect(0, 4, 5, getHeight() - 8, 5, 5);
+                g2.dispose();
+            }
+        };
+        bar.setOpaque(false);
+        bar.setPreferredSize(new Dimension(8, 0));
+
+        JPanel stack = new JPanel();
+        stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
+        stack.setOpaque(false);
+
+        JLabel lblTop = new JLabel(title);
+        lblTop.setFont(VanGoTheme.font(10, Font.BOLD));
+        lblTop.setForeground(TEXT_MUTED);
+
+        valueLabel.setFont(VanGoTheme.font(20, Font.BOLD));
+        valueLabel.setForeground(BRAND_NAVY);
+
+        JLabel lblBot = new JLabel(sub);
+        lblBot.setFont(VanGoTheme.font(11, Font.PLAIN));
+        lblBot.setForeground(VanGoTheme.TEXT_TERT);
+
+        stack.add(lblTop);
+        stack.add(Box.createRigidArea(new Dimension(0, 4)));
+        stack.add(valueLabel);
+        stack.add(Box.createRigidArea(new Dimension(0, 3)));
+        stack.add(lblBot);
+
+        card.add(bar, BorderLayout.WEST);
+        card.add(stack, BorderLayout.CENTER);
+        return card;
+    }
+
+    private void refreshWelcomeMetrics() {
+        Set<String> activeDests = new HashSet<>();
+        int boardingVans = 0;
+        int openSeats = 0;
+
+        for (Schedule s : schedules) {
+            if (!s.isDispatched()) {
+                activeDests.add(s.getDestination());
+                if (driverQueue.positionOf(s.getDestination(), s.getVan()) == 1) {
+                    boardingVans++;
+                    openSeats += Math.max(0, s.getCapacity() - s.getBookedCount());
+                }
+            }
+        }
+
+        if (lblWelcomeActiveRoutes != null) {
+            lblWelcomeActiveRoutes.setText(activeDests.size() + (activeDests.size() == 1 ? " Route" : " Routes"));
+        }
+        if (lblWelcomeBoardingCount != null) {
+            lblWelcomeBoardingCount.setText(boardingVans + (boardingVans == 1 ? " Van" : " Vans"));
+        }
+        if (lblWelcomeSeatsOpen != null) {
+            lblWelcomeSeatsOpen.setText(openSeats + (openSeats == 1 ? " Seat" : " Seats"));
+        }
+    }
+
+    // ==================== STEP 1: DESTINATION & MAP VIEW ====================
+
     private JPanel buildScheduleView() {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
 
-        root.add(createStatusHeader("Step 1 of 3", "Select Destination & Live GPS Route Map", true, true), BorderLayout.NORTH);
+        root.add(createStatusHeader("Step 1 of 3", "Select Destination & Live GPS Route Map", false, true), BorderLayout.NORTH);
 
         JPanel mainContent = new JPanel(new BorderLayout(20, 0));
-        mainContent.setBorder(new EmptyBorder(20, 25, 20, 25));
+        mainContent.setBorder(new EmptyBorder(20, 24, 20, 24));
         mainContent.setOpaque(false);
 
         scheduleListSidebar = new JPanel();
@@ -357,7 +730,7 @@ public class VanGoKiosk extends JFrame {
         scheduleListSidebar.setBorder(new EmptyBorder(0, 0, 0, 8));
 
         JScrollPane sidebarScroll = new JScrollPane(scheduleListSidebar);
-        sidebarScroll.setPreferredSize(new Dimension(460, 0));
+        sidebarScroll.setPreferredSize(new Dimension(555, 0));
         sidebarScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         sidebarScroll.setBorder(null);
         sidebarScroll.getViewport().setBackground(BG_CANVAS);
@@ -405,6 +778,23 @@ public class VanGoKiosk extends JFrame {
         return root;
     }
 
+    private List<String> getSelectableStopsForCorridor(List<String> corridor, String finalDest) {
+        List<String> stops = new ArrayList<>();
+        if (corridor != null) {
+            for (String stop : corridor) {
+                if (stop != null
+                        && !stop.equalsIgnoreCase("Ormoc City")
+                        && !stop.equalsIgnoreCase("Ormoc")) {
+                    stops.add(stop);
+                }
+            }
+        }
+        if (stops.isEmpty() && finalDest != null && !finalDest.equalsIgnoreCase("Ormoc City")) {
+            stops.add(finalDest);
+        }
+        return stops;
+    }
+
     private void renderScheduleCards() {
         scheduleListSidebar.removeAll();
 
@@ -443,6 +833,9 @@ public class VanGoKiosk extends JFrame {
             return;
         }
 
+        int availW = scheduleListSidebar.getWidth() > 60 ? scheduleListSidebar.getWidth() - 12 : 520;
+        int innerW = Math.max(260, availW - 44);
+
         for (Schedule s : visible) {
             int queuePos = driverQueue.positionOf(s.getDestination(), s.getVan());
             if (queuePos <= 0) {
@@ -452,41 +845,44 @@ public class VanGoKiosk extends JFrame {
             int queueTotal = driverQueue.size(s.getDestination());
             boolean isQueueLeader = (queuePos == 1);
 
-            JPanel card = new JPanel(new BorderLayout(0, 10)) {
-                @Override
-                public Dimension getMaximumSize() {
-                    Dimension pref = getPreferredSize();
-                    return new Dimension(Integer.MAX_VALUE, pref.height);
-                }
-            };
+            boolean isHighlighted = activeMapDestination.equals(s.getDestination()) && isQueueLeader;
+            JPanel card = VanGoModernUI.createRoundedCard(
+                    16, 18,
+                    isQueueLeader ? CARD_SURFACE : VanGoTheme.SURFACE_ALT,
+                    isHighlighted ? BRAND_ORANGE : BORDER_NEUTRAL,
+                    isHighlighted ? 2 : 1
+            );
+            card.setLayout(new BorderLayout(0, 10));
             card.setAlignmentX(Component.LEFT_ALIGNMENT);
-            card.setBackground(isQueueLeader ? CARD_SURFACE : VanGoTheme.SURFACE_ALT);
-            card.setBorder(BorderFactory.createCompoundBorder(
-                    new LineBorder(activeMapDestination.equals(s.getDestination()) && isQueueLeader ? BRAND_ORANGE : BORDER_NEUTRAL,
-                            activeMapDestination.equals(s.getDestination()) && isQueueLeader ? 2 : 1, true),
-                    new EmptyBorder(14, 16, 14, 16)
-            ));
 
-            JPanel head = new JPanel(new BorderLayout());
+            List<String> validStops = getSelectableStopsForCorridor(s.getChosenRoute(), s.getDestination());
+            String defaultStop = validStops.contains(s.getDestination())
+                    ? s.getDestination()
+                    : validStops.get(validStops.size() - 1);
+
+            JPanel head = new JPanel(new BorderLayout(8, 0));
             head.setOpaque(false);
+            head.setAlignmentX(Component.LEFT_ALIGNMENT);
 
             String queueTag = isQueueLeader
-                    ? "  [QUEUE #1 · BOARDING]"
-                    : "  [QUEUE #" + queuePos + " OF " + queueTotal + " · STANDBY]";
+                    ? " · #1 BOARDING"
+                    : " · #" + queuePos + "/" + queueTotal + " STANDBY";
             JLabel lblDest = new JLabel(s.getDestination() + queueTag);
-            lblDest.setFont(VanGoTheme.font(14, Font.BOLD));
+            lblDest.setFont(VanGoTheme.font(13, Font.BOLD));
             lblDest.setForeground(isQueueLeader ? BRAND_NAVY : TEXT_MUTED);
 
-            JLabel lblFare = new JLabel("₱" + String.format("%.2f", s.getFare()));
-            lblFare.setFont(VanGoTheme.h3());
+            JLabel lblFare = new JLabel("₱" + String.format("%.2f", getFareForStop(defaultStop)), SwingConstants.RIGHT);
+            lblFare.setFont(VanGoTheme.font(16, Font.BOLD));
             lblFare.setForeground(isQueueLeader ? BRAND_ORANGE : TEXT_MUTED);
 
-            head.add(lblDest, BorderLayout.WEST);
+            head.add(lblDest, BorderLayout.CENTER);
             head.add(lblFare, BorderLayout.EAST);
 
             JPanel body = new JPanel();
             body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
             body.setOpaque(false);
+            body.setAlignmentX(Component.LEFT_ALIGNMENT);
+
             createClarityDetailRow(body, "Queue Date", getQueueDate(s.getDestination(), s.getVan()));
             createClarityDetailRow(body, "Dispatch Rule", s.getDepartureTime());
             createClarityDetailRow(body, "Vehicle", s.getVan().getModel() + " (" + s.getVan().getPlateNumber() + ")");
@@ -494,37 +890,41 @@ public class VanGoKiosk extends JFrame {
             createClarityDetailRow(body, "Passenger Load", s.getBookedCount() + " / " + s.getCapacity() + " seats");
 
             String bc = RouteCorridor.breadcrumb(s.getChosenRoute());
-            JLabel lblRoute = new JLabel("<html><div style='width:320px; color:#FF6B00; font-size:11px;'>"
+            JLabel lblRoute = new JLabel("<html><div style='width:" + innerW + "px; color:#EA580C; font-size:11px; line-height:1.35;'>"
                     + "Corridor: " + bc + "</div></html>");
             lblRoute.setAlignmentX(Component.LEFT_ALIGNMENT);
             body.add(Box.createRigidArea(new Dimension(0, 4)));
             body.add(lblRoute);
-            body.add(Box.createRigidArea(new Dimension(0, 8)));
+            body.add(Box.createRigidArea(new Dimension(0, 10)));
 
-            JPanel waypointPanel = new JPanel(new BorderLayout(8, 0));
+            JPanel waypointPanel = new JPanel(new BorderLayout(10, 0));
             waypointPanel.setOpaque(false);
             waypointPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-            waypointPanel.setPreferredSize(new Dimension(0, 32));
-            waypointPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
+            waypointPanel.setPreferredSize(new Dimension(innerW, 38));
+            waypointPanel.setMaximumSize(new Dimension(innerW, 38));
 
-            JLabel lblWp = new JLabel("Highlight Stop:");
-            lblWp.setFont(VanGoTheme.font(11, Font.BOLD));
-            lblWp.setForeground(TEXT_MUTED);
+            JLabel lblWp = new JLabel("Your Drop-Off Stop:");
+            lblWp.setFont(VanGoTheme.font(12, Font.BOLD));
+            lblWp.setForeground(BRAND_NAVY);
 
-            List<String> corridor = s.getChosenRoute();
-            JComboBox<String> cbWaypoints = new JComboBox<>(corridor.toArray(new String[0]));
-            cbWaypoints.setFont(VanGoTheme.font(11, Font.PLAIN));
-            cbWaypoints.setSelectedItem(corridor.contains(selectedWaypoint) ? selectedWaypoint : corridor.get(0));
+            JComboBox<String> cbWaypoints = new JComboBox<>(validStops.toArray(new String[0]));
+            VanGoModernUI.styleComboBox(cbWaypoints);
+            cbWaypoints.setSelectedItem(defaultStop);
             cbWaypoints.addActionListener(e -> {
-                selectedWaypoint = (String) cbWaypoints.getSelectedItem();
-                activeMapDestination = s.getDestination();
-                regionalMapCanvas.setTargetRoute(activeMapDestination, s.getChosenRoute());
+                String pickedStop = (String) cbWaypoints.getSelectedItem();
+                if (pickedStop != null) {
+                    selectedWaypoint = pickedStop;
+                    double stopPrice = getFareForStop(pickedStop);
+                    lblFare.setText("₱" + String.format("%.2f", stopPrice));
+                    activeMapDestination = s.getDestination();
+                    regionalMapCanvas.setTargetRoute(activeMapDestination, pickedStop);
+                }
             });
 
             waypointPanel.add(lblWp, BorderLayout.WEST);
             waypointPanel.add(cbWaypoints, BorderLayout.CENTER);
             body.add(waypointPanel);
-            body.add(Box.createRigidArea(new Dimension(0, 6)));
+            body.add(Box.createRigidArea(new Dimension(0, 8)));
 
             ClarityButton btn;
             if (!isQueueLeader) {
@@ -536,35 +936,49 @@ public class VanGoKiosk extends JFrame {
             } else {
                 btn = new ClarityButton("Select This Trip (Boarding #1)  →", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 13);
                 btn.addActionListener(e -> {
+                    String chosenDropOff = (String) cbWaypoints.getSelectedItem();
+                    if (chosenDropOff == null || chosenDropOff.isEmpty()) {
+                        chosenDropOff = defaultStop;
+                    }
+                    double computedStopFare = getFareForStop(chosenDropOff);
+
                     activeMapDestination = s.getDestination();
-                    regionalMapCanvas.setTargetRoute(activeMapDestination, s.getChosenRoute());
+                    selectedWaypoint = chosenDropOff;
+                    regionalMapCanvas.setTargetRoute(activeMapDestination, chosenDropOff);
                     if (lblBreadcrumb != null) {
                         lblBreadcrumb.setText(RouteCorridor.breadcrumb(s.getChosenRoute()));
                     }
                     renderScheduleCards();
 
-                    int choice = JOptionPane.showConfirmDialog(
+                    boolean proceed = VanGoModernUI.confirm(
                             this,
-                            "Trip: Ormoc → " + activeMapDestination + " (Queue #1 Boarding)\n"
-                            + "Vehicle: " + s.getVan().getModel() + " (" + s.getVan().getPlateNumber() + ")\n"
-                            + "Corridor: " + RouteCorridor.breadcrumb(s.getChosenRoute()) + "\n\n"
+                            "Confirm Trip & Drop-Off Stop",
+                            "Route Van: Ormoc City → " + s.getDestination() + " (Queue #1)\n"
+                            + "Your Drop-Off Stop: " + chosenDropOff + "\n"
+                            + "Fare per Seat: ₱" + String.format("%.2f", computedStopFare) + "\n"
+                            + "Vehicle: " + s.getVan().getModel() + " (" + s.getVan().getPlateNumber() + ")\n\n"
                             + "Proceed to seat selection?",
-                            "CONFIRM TRIP",
-                            JOptionPane.YES_NO_OPTION,
-                            JOptionPane.INFORMATION_MESSAGE
+                            "Proceed to Seats",
+                            "Cancel"
                     );
-                    if (choice == JOptionPane.YES_OPTION) {
+                    if (proceed) {
                         selectedSchedule = s;
+                        selectedPassengerStop = chosenDropOff;
+                        selectedStopFare = computedStopFare;
                         renderSeatGrid();
                         cardLayout.show(mainContainer, "SEATS");
                     }
                 });
             }
-            btn.setPreferredSize(new Dimension(0, 38));
+            btn.setPreferredSize(new Dimension(innerW, 40));
 
             card.add(head, BorderLayout.NORTH);
             card.add(body, BorderLayout.CENTER);
             card.add(btn, BorderLayout.SOUTH);
+
+            int prefH = card.getPreferredSize().height;
+            card.setPreferredSize(new Dimension(availW, prefH));
+            card.setMaximumSize(new Dimension(availW, prefH));
 
             card.addMouseListener(new java.awt.event.MouseAdapter() {
                 @Override
@@ -579,7 +993,7 @@ public class VanGoKiosk extends JFrame {
             });
 
             scheduleListSidebar.add(card);
-            scheduleListSidebar.add(Box.createRigidArea(new Dimension(0, 10)));
+            scheduleListSidebar.add(Box.createRigidArea(new Dimension(0, 12)));
         }
 
         scheduleListSidebar.revalidate();
@@ -624,13 +1038,10 @@ public class VanGoKiosk extends JFrame {
                 });
 
                 webEngine.getLoadWorker().stateProperty().addListener((obs, oldState, newState) -> {
-                    System.out.println("Map WebView state: " + newState);
                     if (newState == Worker.State.FAILED) {
                         Throwable err = webEngine.getLoadWorker().getException();
                         if (err != null) {
                             err.printStackTrace();
-                        } else {
-                            System.err.println("WebView failed to load map2.html without explicit exception.");
                         }
                     } else if (newState == Worker.State.SUCCEEDED) {
                         try {
@@ -649,7 +1060,6 @@ public class VanGoKiosk extends JFrame {
 
                 java.net.URL url = VanGoKiosk.class.getResource("/map2.html");
                 if (url != null) {
-                    System.out.println("Loading map2.html from ClassPathResource: " + url.toExternalForm());
                     webEngine.load(url.toExternalForm());
                     return;
                 }
@@ -663,33 +1073,31 @@ public class VanGoKiosk extends JFrame {
 
                 for (File candidate : candidateFiles) {
                     if (candidate.exists() && candidate.isFile()) {
-                        String fileUrl = candidate.toURI().toString();
-                        System.out.println("Loading map2.html from local file: " + fileUrl);
-                        webEngine.load(fileUrl);
+                        webEngine.load(candidate.toURI().toString());
                         return;
                     }
                 }
 
-                String errorMsg = "Unable to locate map2.html on classpath or disk.";
-                System.err.println(errorMsg);
-                webEngine.loadContent("<html><body style='font-family:sans-serif;padding:20px;color:red;'><h2>"
-                        + errorMsg + "</h2></body></html>");
+                webEngine.loadContent("<html><body style='font-family:sans-serif;padding:20px;color:red;'><h2>Unable to locate map2.html</h2></body></html>");
             });
         }
 
         public class JavaBridge {
 
             public void onDestinationPicked(String name) {
-                if (name == null || name.trim().isEmpty()) {
+                if (name == null || name.trim().isEmpty()
+                        || name.equalsIgnoreCase("Ormoc City")
+                        || name.equalsIgnoreCase("Ormoc")) {
                     return;
                 }
                 SwingUtilities.invokeLater(() -> {
                     activeMapDestination = name;
+                    selectedWaypoint = name;
                     if (lblBreadcrumb != null) {
                         lblBreadcrumb.setText(RouteCorridor.breadcrumb(name));
                     }
                     renderScheduleCards();
-                    setTargetRoute(name, selectedWaypoint);
+                    setTargetRoute(name, name);
                 });
             }
         }
@@ -697,9 +1105,9 @@ public class VanGoKiosk extends JFrame {
         public void setTargetRoute(String dest, String waypoint) {
             pendingCustomRoute = null;
             pendingDest = dest;
-            pendingWaypoint = waypoint;
+            pendingWaypoint = (waypoint != null && !waypoint.equalsIgnoreCase("Ormoc City")) ? waypoint : "";
             if (isInitialized) {
-                applyRoute(dest, waypoint);
+                applyRoute(dest, pendingWaypoint);
             }
         }
 
@@ -738,7 +1146,7 @@ public class VanGoKiosk extends JFrame {
             if (dest == null || dest.trim().isEmpty()) {
                 return;
             }
-            String wp = (waypoint == null) ? "" : waypoint;
+            String wp = (waypoint == null || waypoint.equalsIgnoreCase("Ormoc City")) ? "" : waypoint;
             runJs("if (window.updateRoute) window.updateRoute('" + js(dest) + "','" + js(wp) + "', null);");
         }
 
@@ -759,10 +1167,7 @@ public class VanGoKiosk extends JFrame {
 
         private void runJs(String script) {
             Platform.runLater(() -> {
-                if (webEngine == null) {
-                    return;
-                }
-                if (webEngine.getLoadWorker().getState() != Worker.State.SUCCEEDED) {
+                if (webEngine == null || webEngine.getLoadWorker().getState() != Worker.State.SUCCEEDED) {
                     return;
                 }
                 try {
@@ -779,26 +1184,31 @@ public class VanGoKiosk extends JFrame {
     }
 
     private JLabel createClarityDetailRow(JPanel parent, String label, String value) {
-        JPanel row = new JPanel(new BorderLayout());
+        JPanel row = new JPanel(new GridLayout(1, 2, 10, 0));
         row.setOpaque(false);
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
 
         JLabel lblKey = new JLabel(label);
         lblKey.setFont(VanGoTheme.font(12, Font.PLAIN));
-        lblKey.setForeground(BRAND_NAVY);
+        lblKey.setForeground(TEXT_MUTED);
+        lblKey.setHorizontalAlignment(SwingConstants.LEFT);
 
-        JLabel lblVal = new JLabel(value);
-        lblVal.setFont(VanGoTheme.font(13, Font.BOLD));
+        JLabel lblVal = new JLabel(value != null ? value : "");
+        lblVal.setFont(VanGoTheme.font(12, Font.BOLD));
         lblVal.setForeground(TEXT_PRIMARY);
+        lblVal.setHorizontalAlignment(SwingConstants.RIGHT);
+        lblVal.setToolTipText(value);
 
-        row.add(lblKey, BorderLayout.WEST);
-        row.add(lblVal, BorderLayout.EAST);
+        row.add(lblKey);
+        row.add(lblVal);
 
         parent.add(row);
-        parent.add(Box.createRigidArea(new Dimension(0, 6)));
+        parent.add(Box.createRigidArea(new Dimension(0, 4)));
         return lblVal;
     }
+
+    // ==================== STEP 2: INTERACTIVE SEAT SELECTION ====================
 
     private JPanel buildSeatSelectionView() {
         JPanel root = new JPanel(new BorderLayout());
@@ -862,7 +1272,7 @@ public class VanGoKiosk extends JFrame {
         btnProceed.setPreferredSize(new Dimension(200, 48));
         btnProceed.addActionListener(e -> {
             if (currentSelectedSeats.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "Please select at least one seat to continue.", "SELECTION REQUIRED", JOptionPane.WARNING_MESSAGE);
+                VanGoModernUI.warn(this, "Seat Selection Required", "Please select at least one seat on the van diagram before continuing.");
                 return;
             }
             populateSummaryDetails();
@@ -906,6 +1316,48 @@ public class VanGoKiosk extends JFrame {
         return chip;
     }
 
+    private static class DriverSeatOverlay extends JComponent {
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+
+            Color fill = new Color(0x93C5FD);
+            Color stroke = VanGoTheme.NAVY;
+
+            int backW = Math.max(14, (int) (w * 0.36));
+            int gap = 2;
+            int cushX = backW + gap;
+            int cushW = w - cushX - 1;
+
+            g2.setColor(fill);
+            g2.fillRoundRect(1, 1, backW, h - 2, 16, 16);
+            g2.setColor(stroke);
+            g2.setStroke(new BasicStroke(2.0f));
+            g2.drawRoundRect(1, 1, backW, h - 2, 16, 16);
+
+            int hrW = Math.max(8, backW / 2);
+            int hrH = Math.max(14, h / 3);
+            g2.drawRoundRect(1 + (backW - hrW) / 2, (h - hrH) / 2, hrW, hrH, 10, 10);
+
+            g2.setColor(fill);
+            g2.fillRoundRect(cushX, 1, cushW, h - 2, 18, 18);
+            g2.setColor(stroke);
+            g2.drawRoundRect(cushX, 1, cushW, h - 2, 18, 18);
+
+            g2.setFont(VanGoTheme.font(10, Font.BOLD));
+            FontMetrics fm = g2.getFontMetrics();
+            String label = "DRIVER";
+            int tx = cushX + (cushW - fm.stringWidth(label)) / 2;
+            int ty = (h - fm.getHeight()) / 2 + fm.getAscent();
+            g2.drawString(label, tx, ty);
+
+            g2.dispose();
+        }
+    }
+
     private void renderSeatGrid() {
         vanBackgroundCanvas.removeAll();
         currentSelectedSeats.clear();
@@ -921,25 +1373,9 @@ public class VanGoKiosk extends JFrame {
         String modelName = van.getModel().toUpperCase();
         vanBackgroundCanvas.setVanModel(modelName);
 
-        JLabel lblDriver = new JLabel("DRIVER", SwingConstants.CENTER) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(new Color(0x93C5FD));
-                g2.fillRoundRect(1, 1, getWidth() - 2, getHeight() - 2, 14, 14);
-                g2.setColor(VanGoTheme.NAVY);
-                g2.setStroke(new BasicStroke(2.0f));
-                g2.drawRoundRect(1, 1, getWidth() - 2, getHeight() - 2, 14, 14);
-                g2.dispose();
-                super.paintComponent(g);
-            }
-        };
-        lblDriver.setOpaque(false);
-        lblDriver.setForeground(VanGoTheme.NAVY);
-        lblDriver.setFont(VanGoTheme.font(10, Font.BOLD));
-        vanBackgroundCanvas.setChildRelativeBounds(lblDriver, 0.816, 0.285, 0.082, 0.195);
-        vanBackgroundCanvas.add(lblDriver);
+        DriverSeatOverlay driverSeat = new DriverSeatOverlay();
+        vanBackgroundCanvas.setChildRelativeBounds(driverSeat, 0.793, 0.285, 0.130, 0.198);
+        vanBackgroundCanvas.add(driverSeat);
 
         for (VanBackgroundPanel.SeatSlot slot :
                 VanBackgroundPanel.getSeatSlotsForModel(modelName, van.getCapacity())) {
@@ -959,7 +1395,7 @@ public class VanGoKiosk extends JFrame {
         vanBackgroundCanvas.repaint();
     }
 
-   private void addAnimatedSeatToCanvas(int seatNum, double centerX, double centerY,
+    private void addAnimatedSeatToCanvas(int seatNum, double centerX, double centerY,
                                          double width, double height, boolean isJump, boolean isFrontSeat) {
         if (seatNum < 1 || seatNum > selectedSchedule.getVan().getCapacity()) {
             return;
@@ -986,89 +1422,143 @@ public class VanGoKiosk extends JFrame {
             lblTotalFareText.setText("Total Price: ₱0.00");
         } else {
             Collections.sort(currentSelectedSeats);
-            lblSelectedSeatsText.setText("Selected Seats: " + currentSelectedSeats.toString());
-            double total = currentSelectedSeats.size() * selectedSchedule.getFare();
+            double unitFare = (selectedStopFare > 0) ? selectedStopFare : selectedSchedule.getFare();
+            lblSelectedSeatsText.setText("Selected Seats: " + currentSelectedSeats.toString()
+                    + "  •  Stop: " + selectedPassengerStop + " (₱" + String.format("%.2f", unitFare) + "/seat)");
+            double total = currentSelectedSeats.size() * unitFare;
             lblTotalFareText.setText("Total Price: ₱" + String.format("%.2f", total));
         }
     }
 
+    // ==================== STEP 3: SUMMARY & CONFIRMATION ====================
+
     private JPanel buildSummaryView() {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
-        root.add(createStatusHeader("Step 3 of 3", "Passenger Information & Pass Confirmation", false, false), BorderLayout.NORTH);
+        root.add(createStatusHeader("Step 3 of 3", "Passenger Information & Pass Confirmation", false, true), BorderLayout.NORTH);
 
-        JPanel content = new JPanel(new GridLayout(1, 2, 25, 0));
-        content.setBorder(new EmptyBorder(25, 30, 25, 30));
+        JPanel centerStage = new JPanel(new GridBagLayout());
+        centerStage.setOpaque(false);
+        centerStage.setBorder(new EmptyBorder(24, 32, 24, 32));
+
+        JPanel content = new JPanel(new GridLayout(1, 2, 24, 0));
         content.setOpaque(false);
+        content.setPreferredSize(new Dimension(1060, 530));
 
-        JPanel summaryCard = createClarityCard();
-        summaryCard.setLayout(new BorderLayout(0, 15));
+        JPanel summaryCard = VanGoModernUI.createRoundedCard(26, 28);
+        summaryCard.setLayout(new BorderLayout(0, 16));
+
+        JPanel sumHeader = new JPanel();
+        sumHeader.setLayout(new BoxLayout(sumHeader, BoxLayout.Y_AXIS));
+        sumHeader.setOpaque(false);
+
+        JLabel lblSumBadge = new JLabel("PASS PREVIEW");
+        lblSumBadge.setFont(VanGoTheme.font(11, Font.BOLD));
+        lblSumBadge.setForeground(BRAND_ORANGE);
 
         JLabel lblTitle = new JLabel("Trip Summary Breakdown");
-        lblTitle.setFont(VanGoTheme.h3());
+        lblTitle.setFont(VanGoTheme.h2());
         lblTitle.setForeground(BRAND_NAVY);
-        summaryCard.add(lblTitle, BorderLayout.NORTH);
+
+        sumHeader.add(lblSumBadge);
+        sumHeader.add(Box.createRigidArea(new Dimension(0, 4)));
+        sumHeader.add(lblTitle);
+        summaryCard.add(sumHeader, BorderLayout.NORTH);
 
         JPanel summaryBody = new JPanel();
         summaryBody.setLayout(new BoxLayout(summaryBody, BoxLayout.Y_AXIS));
         summaryBody.setOpaque(false);
 
-        lblSumRef = createClarityDetailRow(summaryBody, "Booking Ref No", "-");
-        lblSumDest = createClarityDetailRow(summaryBody, "Destination", "-");
-        lblSumTime = createClarityDetailRow(summaryBody, "Dispatch Rule", "-");
-        lblSumVan = createClarityDetailRow(summaryBody, "Vehicle Model", "-");
-        lblSumDriver = createClarityDetailRow(summaryBody, "Driver", "-");
-        lblSumSeats = createClarityDetailRow(summaryBody, "Selected Seats", "-");
+        lblSumRef = VanGoModernUI.addDetailRow(summaryBody, "Booking Ref No", "-", false);
+        lblSumDest = VanGoModernUI.addDetailRow(summaryBody, "Drop-Off Stop", "-", false);
+        lblSumCorridor = VanGoModernUI.addDetailRow(summaryBody, "Van Corridor", "-", false);
+        lblSumTime = VanGoModernUI.addDetailRow(summaryBody, "Dispatch Rule", "-", false);
+        lblSumVan = VanGoModernUI.addDetailRow(summaryBody, "Vehicle Model", "-", false);
+        lblSumDriver = VanGoModernUI.addDetailRow(summaryBody, "Driver", "-", false);
+        lblSumSeats = VanGoModernUI.addDetailRow(summaryBody, "Selected Seats", "-", false);
 
-        summaryBody.add(Box.createRigidArea(new Dimension(0, 12)));
-        JSeparator sep = new JSeparator();
-        sep.setForeground(BORDER_NEUTRAL);
-        sep.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
-        summaryBody.add(sep);
-        summaryBody.add(Box.createRigidArea(new Dimension(0, 12)));
+        summaryBody.add(Box.createVerticalGlue());
 
-        lblSumTotal = createClarityDetailRow(summaryBody, "Total Price Due", "₱0.00");
+        JPanel totalBox = VanGoModernUI.createRoundedCard(14, 18, VanGoModernUI.ORANGE_SOFT, new Color(0xFED7AA), 1);
+        totalBox.setLayout(new BorderLayout());
+        totalBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, 58));
+
+        JLabel lblTotalCaption = new JLabel("Total Fare Due at Counter");
+        lblTotalCaption.setFont(VanGoTheme.font(13, Font.BOLD));
+        lblTotalCaption.setForeground(BRAND_NAVY);
+
+        lblSumTotal = new JLabel("₱0.00");
+        lblSumTotal.setFont(VanGoTheme.font(22, Font.BOLD));
+        lblSumTotal.setForeground(BRAND_ORANGE);
+
+        totalBox.add(lblTotalCaption, BorderLayout.WEST);
+        totalBox.add(lblSumTotal, BorderLayout.EAST);
 
         summaryCard.add(summaryBody, BorderLayout.CENTER);
+        summaryCard.add(totalBox, BorderLayout.SOUTH);
 
-        JPanel formCard = createClarityCard();
-        formCard.setLayout(new BorderLayout(0, 15));
+        JPanel formCard = VanGoModernUI.createRoundedCard(26, 28);
+        formCard.setLayout(new BorderLayout(0, 16));
+
+        JPanel formHeader = new JPanel();
+        formHeader.setLayout(new BoxLayout(formHeader, BoxLayout.Y_AXIS));
+        formHeader.setOpaque(false);
+
+        JLabel lblFormBadge = new JLabel("PASSENGER DETAILS");
+        lblFormBadge.setFont(VanGoTheme.font(11, Font.BOLD));
+        lblFormBadge.setForeground(BRAND_ORANGE);
 
         JLabel lblFormTitle = new JLabel("Passenger Information");
-        lblFormTitle.setFont(VanGoTheme.h3());
+        lblFormTitle.setFont(VanGoTheme.h2());
         lblFormTitle.setForeground(BRAND_NAVY);
-        formCard.add(lblFormTitle, BorderLayout.NORTH);
+
+        formHeader.add(lblFormBadge);
+        formHeader.add(Box.createRigidArea(new Dimension(0, 4)));
+        formHeader.add(lblFormTitle);
+        formCard.add(formHeader, BorderLayout.NORTH);
 
         JPanel formFields = new JPanel();
         formFields.setLayout(new BoxLayout(formFields, BoxLayout.Y_AXIS));
         formFields.setOpaque(false);
 
-        JLabel lbl1 = new JLabel("Full Legal Name:");
-        lbl1.setFont(VanGoTheme.label());
-        lbl1.setForeground(TEXT_MUTED);
-        formFields.add(lbl1);
-        formFields.add(Box.createRigidArea(new Dimension(0, 4)));
-        txtPassengerName = createClarityTextField();
-        txtPassengerName.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
-        formFields.add(txtPassengerName);
+        JLabel lbl1 = new JLabel("Full Legal Name *");
+        lbl1.setFont(VanGoTheme.font(12, Font.BOLD));
+        lbl1.setForeground(BRAND_NAVY);
+        lbl1.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        formFields.add(Box.createRigidArea(new Dimension(0, 15)));
+        txtPassengerName = VanGoModernUI.createStyledTextField("e.g., Juan Dela Cruz");
+        txtPassengerName.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        txtPassengerName.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel lbl2 = new JLabel("Mobile Contact Number:");
-        lbl2.setFont(VanGoTheme.label());
-        lbl2.setForeground(TEXT_MUTED);
-        formFields.add(lbl2);
-        formFields.add(Box.createRigidArea(new Dimension(0, 4)));
-        txtPassengerContact = createClarityTextField();
-        txtPassengerContact.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
-        formFields.add(txtPassengerContact);
+        JLabel lbl2 = new JLabel("Mobile Contact Number *");
+        lbl2.setFont(VanGoTheme.font(12, Font.BOLD));
+        lbl2.setForeground(BRAND_NAVY);
+        lbl2.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        formFields.add(Box.createRigidArea(new Dimension(0, 20)));
+        txtPassengerContact = VanGoModernUI.createStyledTextField("e.g., 0917-123-4567");
+        txtPassengerContact.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        txtPassengerContact.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel lblNotice = new JLabel("<html><body style='width: 320px; color: #475569;'>"
-                + "Present your booking reference code at the payment counter. Once all seats are filled, this van departs immediately.</body></html>");
+        JPanel noticeBox = VanGoModernUI.createRoundedCard(14, 16, VanGoModernUI.SURFACE_ALT, BORDER_NEUTRAL, 1);
+        noticeBox.setLayout(new BorderLayout());
+        noticeBox.setAlignmentX(Component.LEFT_ALIGNMENT);
+        noticeBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, 84));
+
+        JLabel lblNotice = new JLabel("<html><div style='width:390px; color:#475569; line-height:1.45;'>"
+                + "<b>Per-Stop Fare Applied:</b> Your fare is calculated from Ormoc Terminal directly to your selected drop-off stop. "
+                + "Present your booking code at the counter.</div></html>");
         lblNotice.setFont(VanGoTheme.font(12, Font.PLAIN));
-        formFields.add(lblNotice);
+        noticeBox.add(lblNotice, BorderLayout.CENTER);
+
+        formFields.add(lbl1);
+        formFields.add(Box.createRigidArea(new Dimension(0, 6)));
+        formFields.add(txtPassengerName);
+        formFields.add(Box.createRigidArea(new Dimension(0, 18)));
+        formFields.add(lbl2);
+        formFields.add(Box.createRigidArea(new Dimension(0, 6)));
+        formFields.add(txtPassengerContact);
+        formFields.add(Box.createRigidArea(new Dimension(0, 22)));
+        formFields.add(noticeBox);
 
         formCard.add(formFields, BorderLayout.CENTER);
 
@@ -1076,11 +1566,11 @@ public class VanGoKiosk extends JFrame {
         actionPanel.setOpaque(false);
 
         ClarityButton btnBack = new ClarityButton("← Change Seats", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 14);
-        btnBack.setPreferredSize(new Dimension(140, 48));
+        btnBack.setPreferredSize(new Dimension(150, 48));
         btnBack.addActionListener(e -> cardLayout.show(mainContainer, "SEATS"));
 
         ClarityButton btnSubmit = new ClarityButton("Submit Booking  →", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 14);
-        btnSubmit.setPreferredSize(new Dimension(200, 48));
+        btnSubmit.setPreferredSize(new Dimension(210, 48));
         btnSubmit.addActionListener(e -> handleBookingSubmission());
 
         actionPanel.add(btnBack);
@@ -1090,23 +1580,29 @@ public class VanGoKiosk extends JFrame {
 
         content.add(summaryCard);
         content.add(formCard);
-        root.add(content, BorderLayout.CENTER);
+        centerStage.add(content);
+        root.add(centerStage, BorderLayout.CENTER);
 
         return root;
     }
 
     private void populateSummaryDetails() {
         generatedReferenceNumber = "VG-" + (100000 + new Random().nextInt(900000));
+        String stopName = (selectedPassengerStop != null && !selectedPassengerStop.isEmpty())
+                ? selectedPassengerStop
+                : selectedSchedule.getDestination();
+        double unitFare = (selectedStopFare > 0) ? selectedStopFare : getFareForStop(stopName);
 
         lblSumRef.setText(generatedReferenceNumber);
-        lblSumDest.setText(selectedSchedule.getDestination()
-                + " (" + RouteCorridor.breadcrumb(selectedSchedule.getChosenRoute()) + ")");
+        lblSumDest.setText("Ormoc City → " + stopName + " (₱" + String.format("%.2f", unitFare) + "/seat)");
+        lblSumCorridor.setText("<html><div style='width:250px; text-align:right;'>"
+                + RouteCorridor.breadcrumb(selectedSchedule.getChosenRoute()) + "</div></html>");
         lblSumTime.setText(selectedSchedule.getDepartureTime());
         lblSumVan.setText(selectedSchedule.getVan().getModel() + " (" + selectedSchedule.getVan().getPlateNumber() + ")");
         lblSumDriver.setText(selectedSchedule.getVan().getDriver().getName());
         lblSumSeats.setText(currentSelectedSeats.toString());
 
-        double total = currentSelectedSeats.size() * selectedSchedule.getFare();
+        double total = currentSelectedSeats.size() * unitFare;
         lblSumTotal.setText("₱" + String.format("%.2f", total));
     }
 
@@ -1115,13 +1611,13 @@ public class VanGoKiosk extends JFrame {
         String phone = txtPassengerContact.getText().trim();
 
         if (name.isEmpty() || phone.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Please enter full passenger name and contact number.", "MISSING INFORMATION", JOptionPane.WARNING_MESSAGE);
+            VanGoModernUI.warn(this, "Missing Passenger Details", "Please enter both your full legal name and mobile contact number.");
             return;
         }
 
         for (int seat : currentSelectedSeats) {
             if (selectedSchedule.isSeatBooked(seat)) {
-                JOptionPane.showMessageDialog(this, "Seat " + seat + " was just booked by another user.", "SEAT CONFLICT", JOptionPane.ERROR_MESSAGE);
+                VanGoModernUI.error(this, "Seat Unavailable", "Seat #" + seat + " was just reserved by another passenger. Please choose another seat.");
                 cardLayout.show(mainContainer, "SEATS");
                 return;
             }
@@ -1131,174 +1627,183 @@ public class VanGoKiosk extends JFrame {
             selectedSchedule.bookSeat(seat);
         }
 
-        double total = currentSelectedSeats.size() * selectedSchedule.getFare();
+        String stopName = (selectedPassengerStop != null && !selectedPassengerStop.isEmpty())
+                ? selectedPassengerStop
+                : selectedSchedule.getDestination();
+        double unitFare = (selectedStopFare > 0) ? selectedStopFare : getFareForStop(stopName);
+        double total = currentSelectedSeats.size() * unitFare;
+
         Booking booking = new Booking(generatedReferenceNumber, selectedSchedule, new ArrayList<>(currentSelectedSeats), name, phone, total);
         bookingDatabase.put(generatedReferenceNumber, booking);
 
         boolean justFilled = selectedSchedule.isFull();
         String fullNotice = justFilled
-                ? "\n\nNOTICE: This van is now FULL (" + selectedSchedule.getBookedCount() + "/" + selectedSchedule.getCapacity()
-                + ") and cleared for IMMEDIATE DISPATCH so Queue #2 can board next."
+                ? "\n\nThis van is now FULL (" + selectedSchedule.getBookedCount() + "/" + selectedSchedule.getCapacity()
+                + ") and cleared for immediate dispatch."
                 : "";
 
-        JOptionPane.showMessageDialog(this,
-                "BOOKING SUBMITTED SUCCESSFULLY!\n\n"
-                + "Reference Number: " + generatedReferenceNumber + "\n"
+        VanGoModernUI.info(this,
+                "Boarding Pass Generated",
+                "Reference Number: " + generatedReferenceNumber + "\n"
                 + "Passenger: " + name + "\n"
-                + "Total Due: ₱" + String.format("%.2f", total) + fullNotice,
-                "CONFIRMATION PASS GENERATED", JOptionPane.INFORMATION_MESSAGE);
+                + "Drop-Off Stop: Ormoc City → " + stopName + "\n"
+                + "Seats: " + currentSelectedSeats + "\n"
+                + "Total Due: ₱" + String.format("%.2f", total) + fullNotice);
 
         txtPassengerName.setText("");
         txtPassengerContact.setText("");
         selectedSchedule = null;
+        selectedPassengerStop = "";
+        selectedStopFare = 0.0;
         currentSelectedSeats.clear();
         refreshAdminTables();
         renderScheduleCards();
+        refreshWelcomeMetrics();
         cardLayout.show(mainContainer, "WELCOME");
     }
+
+    // ==================== STAFF & DRIVER PORTAL GATEWAY ====================
 
     private JPanel buildStaffGatewayView() {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
-        root.add(createStatusHeader("Authentication Gateway", "Secure Staff Portal Access", false, true), BorderLayout.NORTH);
+        root.add(createStatusHeader("Operations Portal", "Choose Admin or Driver Workspace", false, true), BorderLayout.NORTH);
 
         JPanel centerWrapper = new JPanel(new GridBagLayout());
         centerWrapper.setOpaque(false);
 
-        JPanel contentBox = new JPanel(new FlowLayout(FlowLayout.CENTER, 20, 0));
+        JPanel contentBox = new JPanel(new FlowLayout(FlowLayout.CENTER, 24, 0));
         contentBox.setOpaque(false);
 
         JPanel cardAdmin = createClarityCard();
-        cardAdmin.setPreferredSize(new Dimension(380, 410));
-        cardAdmin.setLayout(new BorderLayout(0, 15));
+        cardAdmin.setPreferredSize(new Dimension(410, 350));
+        cardAdmin.setLayout(new BorderLayout(0, 16));
 
         JPanel adminHeader = new JPanel();
         adminHeader.setLayout(new BoxLayout(adminHeader, BoxLayout.Y_AXIS));
         adminHeader.setOpaque(false);
 
-        JLabel lblAdminIcon = new JLabel("ADMIN", SwingConstants.CENTER);
-        lblAdminIcon.setFont(VanGoTheme.font(14, Font.BOLD));
-        lblAdminIcon.setForeground(BRAND_ORANGE);
-        lblAdminIcon.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JLabel lblAdminBadge = new JLabel("TERMINAL ADMIN");
+        lblAdminBadge.setFont(VanGoTheme.font(11, Font.BOLD));
+        lblAdminBadge.setForeground(BRAND_ORANGE);
+        lblAdminBadge.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel lblAdminTitle = new JLabel("Administrator Portal");
+        JLabel lblAdminTitle = new JLabel("Administrator Dashboard");
         lblAdminTitle.setFont(VanGoTheme.h2());
         lblAdminTitle.setForeground(BRAND_NAVY);
-        lblAdminTitle.setAlignmentX(Component.CENTER_ALIGNMENT);
+        lblAdminTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel lblAdminDesc = new JLabel("<html><center style='color:#475569;'>Inspect route masterlists, edit queue dates, forfeit no-show drivers, and dispatch full vans.</center></html>");
+        JLabel lblAdminDesc = new JLabel("<html><div style='width:340px; color:#475569; line-height:1.45;'>"
+                + "Dispatch ready vans, manage route queues, configure stop fares, and add/edit drivers or vans."
+                + "</div></html>");
         lblAdminDesc.setFont(VanGoTheme.font(13, Font.PLAIN));
-        lblAdminDesc.setAlignmentX(Component.CENTER_ALIGNMENT);
+        lblAdminDesc.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        adminHeader.add(lblAdminIcon);
-        adminHeader.add(Box.createRigidArea(new Dimension(0, 8)));
-        adminHeader.add(lblAdminTitle);
+        adminHeader.add(lblAdminBadge);
         adminHeader.add(Box.createRigidArea(new Dimension(0, 6)));
+        adminHeader.add(lblAdminTitle);
+        adminHeader.add(Box.createRigidArea(new Dimension(0, 8)));
         adminHeader.add(lblAdminDesc);
 
-        JPanel adminForm = new JPanel();
-        adminForm.setLayout(new BoxLayout(adminForm, BoxLayout.Y_AXIS));
-        adminForm.setOpaque(false);
+        JPanel adminBody = new JPanel();
+        adminBody.setLayout(new BoxLayout(adminBody, BoxLayout.Y_AXIS));
+        adminBody.setOpaque(false);
 
-        JLabel lblPassAdmin = new JLabel("Admin Passcode:");
-        lblPassAdmin.setFont(VanGoTheme.label());
+        JLabel lblPassAdmin = new JLabel("Passcode (optional for quick demo):");
+        lblPassAdmin.setFont(VanGoTheme.font(12, Font.BOLD));
         lblPassAdmin.setForeground(TEXT_MUTED);
         lblPassAdmin.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPasswordField txtAdminPass = new JPasswordField();
-        txtAdminPass.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        txtAdminPass.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
         txtAdminPass.setFont(VanGoTheme.body());
+        txtAdminPass.setBorder(BorderFactory.createCompoundBorder(
+                new LineBorder(BORDER_NEUTRAL, 1, true),
+                new EmptyBorder(6, 12, 6, 12)
+        ));
         txtAdminPass.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        adminForm.add(lblPassAdmin);
-        adminForm.add(Box.createRigidArea(new Dimension(0, 4)));
-        adminForm.add(txtAdminPass);
+        adminBody.add(lblPassAdmin);
+        adminBody.add(Box.createRigidArea(new Dimension(0, 6)));
+        adminBody.add(txtAdminPass);
 
-        ClarityButton btnLoginAdmin = new ClarityButton("Access Admin Dashboard  →", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 14);
-        btnLoginAdmin.setPreferredSize(new Dimension(0, 46));
+        ClarityButton btnLoginAdmin = new ClarityButton("Open Admin Dashboard  →", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 14);
+        btnLoginAdmin.setPreferredSize(new Dimension(0, 48));
         btnLoginAdmin.addActionListener(e -> {
-            String pass = new String(txtAdminPass.getPassword());
-            if ("admin123".equals(pass) || pass.isEmpty()) {
+            String pass = new String(txtAdminPass.getPassword()).trim();
+            if (pass.isEmpty() || "admin123".equals(pass)) {
                 txtAdminPass.setText("");
                 refreshAdminTables();
                 cardLayout.show(mainContainer, "ADMIN_DASHBOARD");
             } else {
-                JOptionPane.showMessageDialog(this, "Incorrect administrator passcode. Try 'admin123' or leave blank for demo.", "Access Denied", JOptionPane.WARNING_MESSAGE);
+                VanGoModernUI.warn(this, "Invalid Passcode", "Enter 'admin123' or leave the field blank for demo access.");
             }
         });
 
-        JPanel adminCenter = new JPanel(new BorderLayout());
-        adminCenter.setOpaque(false);
-        adminCenter.add(adminHeader, BorderLayout.NORTH);
-        adminCenter.add(adminForm, BorderLayout.CENTER);
-
-        cardAdmin.add(adminCenter, BorderLayout.CENTER);
+        cardAdmin.add(adminHeader, BorderLayout.NORTH);
+        cardAdmin.add(adminBody, BorderLayout.CENTER);
         cardAdmin.add(btnLoginAdmin, BorderLayout.SOUTH);
 
         JPanel cardDriver = createClarityCard();
-        cardDriver.setPreferredSize(new Dimension(380, 410));
-        cardDriver.setLayout(new BorderLayout(0, 15));
+        cardDriver.setPreferredSize(new Dimension(410, 350));
+        cardDriver.setLayout(new BorderLayout(0, 16));
 
         JPanel driverHeader = new JPanel();
         driverHeader.setLayout(new BoxLayout(driverHeader, BoxLayout.Y_AXIS));
         driverHeader.setOpaque(false);
 
-        JLabel lblDriverIcon = new JLabel("DRIVER", SwingConstants.CENTER);
-        lblDriverIcon.setFont(VanGoTheme.font(14, Font.BOLD));
-        lblDriverIcon.setForeground(BRAND_ORANGE);
-        lblDriverIcon.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JLabel lblDriverBadge = new JLabel("DRIVER CONSOLE");
+        lblDriverBadge.setFont(VanGoTheme.font(11, Font.BOLD));
+        lblDriverBadge.setForeground(BRAND_ORANGE);
+        lblDriverBadge.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel lblDriverTitle = new JLabel("Driver Console Login");
+        JLabel lblDriverTitle = new JLabel("Quick Driver Sign-In");
         lblDriverTitle.setFont(VanGoTheme.h2());
         lblDriverTitle.setForeground(BRAND_NAVY);
-        lblDriverTitle.setAlignmentX(Component.CENTER_ALIGNMENT);
+        lblDriverTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel lblDriverDesc = new JLabel("<html><center style='color:#475569;'>Line up FCFS on any route without fixed departure clocks, view route masterlists, and request early dispatch.</center></html>");
+        JLabel lblDriverDesc = new JLabel("<html><div style='width:340px; color:#475569; line-height:1.45;'>"
+                + "Pick your name below to check your queue position, join a route lineup, or request early dispatch."
+                + "</div></html>");
         lblDriverDesc.setFont(VanGoTheme.font(13, Font.PLAIN));
-        lblDriverDesc.setAlignmentX(Component.CENTER_ALIGNMENT);
+        lblDriverDesc.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        driverHeader.add(lblDriverIcon);
-        driverHeader.add(Box.createRigidArea(new Dimension(0, 8)));
-        driverHeader.add(lblDriverTitle);
+        driverHeader.add(lblDriverBadge);
         driverHeader.add(Box.createRigidArea(new Dimension(0, 6)));
+        driverHeader.add(lblDriverTitle);
+        driverHeader.add(Box.createRigidArea(new Dimension(0, 8)));
         driverHeader.add(lblDriverDesc);
 
-        JPanel driverForm = new JPanel();
-        driverForm.setLayout(new BoxLayout(driverForm, BoxLayout.Y_AXIS));
-        driverForm.setOpaque(false);
+        JPanel driverBody = new JPanel();
+        driverBody.setLayout(new BoxLayout(driverBody, BoxLayout.Y_AXIS));
+        driverBody.setOpaque(false);
 
-        JLabel lblPassDriver = new JLabel("Driver PIN / Passcode:");
-        lblPassDriver.setFont(VanGoTheme.label());
-        lblPassDriver.setForeground(TEXT_MUTED);
-        lblPassDriver.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel lblSelectDriver = new JLabel("Select Driver Profile:");
+        lblSelectDriver.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblSelectDriver.setForeground(TEXT_MUTED);
+        lblSelectDriver.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JPasswordField txtDriverPass = new JPasswordField();
-        txtDriverPass.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        txtDriverPass.setFont(VanGoTheme.body());
-        txtDriverPass.setAlignmentX(Component.LEFT_ALIGNMENT);
+        cbActiveDriverLogin = new JComboBox<>(drivers.toArray(new Driver[0]));
+        VanGoModernUI.styleComboBox(cbActiveDriverLogin);
+        cbActiveDriverLogin.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        cbActiveDriverLogin.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        driverForm.add(lblPassDriver);
-        driverForm.add(Box.createRigidArea(new Dimension(0, 4)));
-        driverForm.add(txtDriverPass);
+        driverBody.add(lblSelectDriver);
+        driverBody.add(Box.createRigidArea(new Dimension(0, 6)));
+        driverBody.add(cbActiveDriverLogin);
 
-        ClarityButton btnLoginDriver = new ClarityButton("Access Driver Console  →", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 14);
-        btnLoginDriver.setPreferredSize(new Dimension(0, 46));
+        ClarityButton btnLoginDriver = new ClarityButton("Open Driver Console  →", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 14);
+        btnLoginDriver.setPreferredSize(new Dimension(0, 48));
         btnLoginDriver.addActionListener(e -> {
-            String pass = new String(txtDriverPass.getPassword());
-            if ("driver123".equals(pass) || pass.isEmpty()) {
-                txtDriverPass.setText("");
-                openDriverPortalLogin();
-            } else {
-                JOptionPane.showMessageDialog(this, "Incorrect driver passcode. Try 'driver123' or leave blank for demo.", "Access Denied", JOptionPane.WARNING_MESSAGE);
+            loggedInDriver = (Driver) cbActiveDriverLogin.getSelectedItem();
+            if (loggedInDriver != null) {
+                renderDriverDashboard();
+                cardLayout.show(mainContainer, "DRIVER_DASHBOARD");
             }
         });
 
-        JPanel driverCenter = new JPanel(new BorderLayout());
-        driverCenter.setOpaque(false);
-        driverCenter.add(driverHeader, BorderLayout.NORTH);
-        driverCenter.add(driverForm, BorderLayout.CENTER);
-
-        cardDriver.add(driverCenter, BorderLayout.CENTER);
+        cardDriver.add(driverHeader, BorderLayout.NORTH);
+        cardDriver.add(driverBody, BorderLayout.CENTER);
         cardDriver.add(btnLoginDriver, BorderLayout.SOUTH);
 
         contentBox.add(cardAdmin);
@@ -1308,6 +1813,27 @@ public class VanGoKiosk extends JFrame {
         root.add(centerWrapper, BorderLayout.CENTER);
         return root;
     }
+
+    private void refreshDriverLoginDropdown() {
+        if (cbActiveDriverLogin == null) {
+            return;
+        }
+        Driver previouslySelected = (Driver) cbActiveDriverLogin.getSelectedItem();
+        cbActiveDriverLogin.setModel(new DefaultComboBoxModel<>(drivers.toArray(new Driver[0])));
+        if (previouslySelected != null) {
+            for (Driver d : drivers) {
+                if (d.getId().equals(previouslySelected.getId())) {
+                    cbActiveDriverLogin.setSelectedItem(d);
+                    return;
+                }
+            }
+        }
+        if (!drivers.isEmpty()) {
+            cbActiveDriverLogin.setSelectedIndex(0);
+        }
+    }
+
+    // ==================== ADMINISTRATOR DASHBOARD ====================
 
     private JPanel buildAdminDashboardView() {
         JPanel root = new JPanel(new BorderLayout());
@@ -1320,7 +1846,7 @@ public class VanGoKiosk extends JFrame {
 
         JPanel kpiStrip = new JPanel(new GridLayout(1, 5, 14, 0));
         kpiStrip.setOpaque(false);
-        kpiStrip.setPreferredSize(new Dimension(0, 92));
+        kpiStrip.setPreferredSize(new Dimension(0, 96));
         kpiStrip.add(createStatCard("Trips Today", "0", "queued & active", BRAND_NAVY));
         kpiStrip.add(createStatCard("Ready to Dispatch", "0", "full or approved", SEMANTIC_AMBER));
         kpiStrip.add(createStatCard("Pending Approval", "0", "early-departure requests", SEMANTIC_RED));
@@ -1338,37 +1864,39 @@ public class VanGoKiosk extends JFrame {
 
         tabContentPanel.add(buildDispatchAdminTab(), "DISPATCH");
         tabContentPanel.add(buildDriverQueueAdminTab(), "QUEUE");
-        tabContentPanel.add(buildDispatchLogTab(), "LOG");
         tabContentPanel.add(buildCounterTab(), "COUNTER");
+        tabContentPanel.add(buildDispatchLogTab(), "LOG");
         tabContentPanel.add(buildSchedulesAdminTab(), "SCHEDULES");
+        tabContentPanel.add(buildStopFaresAdminTab(), "STOP_FARES");
         tabContentPanel.add(buildVansAdminTab(), "VANS");
         tabContentPanel.add(buildDriversAdminTab(), "DRIVERS");
 
         addSegmentedTab("DISPATCH", "Dispatch Hub");
-        addSegmentedTab("QUEUE", "Route Masterlist & Queue");
-        addSegmentedTab("LOG", "Dispatched Log");
+        addSegmentedTab("QUEUE", "Route Queue");
         addSegmentedTab("COUNTER", "Payment Counter");
-        addSegmentedTab("SCHEDULES", "Trip Schedules");
-        addSegmentedTab("VANS", "Fleet Vans");
-        addSegmentedTab("DRIVERS", "Driver Registry");
+        addSegmentedTab("LOG", "Dispatched Log");
+        addSegmentedTab("SCHEDULES", "Schedules");
+        addSegmentedTab("STOP_FARES", "Stop Fares");
+        addSegmentedTab("VANS", "Fleet");
+        addSegmentedTab("DRIVERS", "Drivers");
 
         JPanel center = new JPanel(new BorderLayout(0, 10));
         center.setOpaque(false);
         center.add(segmentedTabBar, BorderLayout.NORTH);
 
-        JPanel tabFrame = new JPanel(new BorderLayout());
-        tabFrame.setBackground(CARD_SURFACE);
-        tabFrame.setBorder(new LineBorder(BORDER_NEUTRAL, 1, true));
+        JPanel tabFrame = VanGoModernUI.createRoundedCard(0, 0);
+        tabFrame.setLayout(new BorderLayout());
         tabFrame.add(tabContentPanel, BorderLayout.CENTER);
         center.add(tabFrame, BorderLayout.CENTER);
         body.add(center, BorderLayout.CENTER);
 
         JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         footer.setOpaque(false);
-        ClarityButton btnExitAdmin = new ClarityButton("← Logout & Return to Kiosk", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 13);
-        btnExitAdmin.setPreferredSize(new Dimension(230, 40));
+        ClarityButton btnExitAdmin = new ClarityButton("← Back to Kiosk", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 13);
+        btnExitAdmin.setPreferredSize(new Dimension(180, 40));
         btnExitAdmin.addActionListener(e -> {
             renderScheduleCards();
+            refreshWelcomeMetrics();
             cardLayout.show(mainContainer, "WELCOME");
         });
         footer.add(btnExitAdmin);
@@ -1382,11 +1910,8 @@ public class VanGoKiosk extends JFrame {
     }
 
     private JPanel createStatCard(String title, String initialValue, String sub, Color accent) {
-        JPanel card = new JPanel(new BorderLayout(12, 0));
-        card.setBackground(CARD_SURFACE);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER_NEUTRAL, 1, true),
-                new EmptyBorder(12, 14, 12, 14)));
+        JPanel card = VanGoModernUI.createRoundedCard(12, 14);
+        card.setLayout(new BorderLayout(12, 0));
 
         JPanel stripe = new JPanel() {
             @Override
@@ -1419,7 +1944,7 @@ public class VanGoKiosk extends JFrame {
         textCol.add(lblTitle);
         textCol.add(Box.createRigidArea(new Dimension(0, 2)));
         textCol.add(lblValue);
-        textCol.add(Box.createRigidArea(new Dimension(0, 1)));
+        textCol.add(Box.createRigidArea(new Dimension(0, 2)));
         textCol.add(lblSub);
 
         switch (title) {
@@ -1505,7 +2030,7 @@ public class VanGoKiosk extends JFrame {
 
     private void addSegmentedTab(String key, String label) {
         ClarityButton btn = new ClarityButton(label, CARD_SURFACE, TEXT_MUTED, BORDER_NEUTRAL, 12);
-        btn.setPreferredSize(new Dimension(168, 38));
+        btn.setPreferredSize(new Dimension(136, 38));
         btn.setBorder(new EmptyBorder(0, 0, 0, 0));
         btn.addActionListener(e -> {
             refreshAdminTables();
@@ -1581,7 +2106,7 @@ public class VanGoKiosk extends JFrame {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setColor(bg);
-                g2.fillRoundRect(0, 2, getWidth(), getHeight() - 4, 20, 20);
+                g2.fillRoundRect(4, 6, getWidth() - 8, getHeight() - 12, 20, 20);
                 g2.dispose();
                 super.paintComponent(g);
             }
@@ -1609,36 +2134,35 @@ public class VanGoKiosk extends JFrame {
         table.setRowHeight(46);
         table.getColumnModel().getColumn(7).setCellRenderer(new StatusPillRenderer());
 
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(new LineBorder(BORDER_NEUTRAL, 1, true));
+        JScrollPane scroll = VanGoModernUI.wrapTable(table);
 
         JPanel actionCard = createClarityCard();
         actionCard.setLayout(new BoxLayout(actionCard, BoxLayout.Y_AXIS));
-        actionCard.setPreferredSize(new Dimension(290, 0));
+        actionCard.setPreferredSize(new Dimension(280, 0));
 
-        JLabel actTitle = new JLabel("Dispatch Actions");
+        JLabel actTitle = new JLabel("Quick Dispatch");
         actTitle.setFont(VanGoTheme.h3());
         actTitle.setForeground(BRAND_NAVY);
         actTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel actHint = new JLabel("<html><div style='width:240px; color:#475569;'>"
-                + "Vans depart when <b>100% full</b> (or ≥70% load with approved early departure when fewer vans are queued)."
+        JLabel actHint = new JLabel("<html><div style='width:230px; color:#475569; line-height:1.45;'>"
+                + "Select a trip row on the left to dispatch a full van or approve early departure."
                 + "</div></html>");
-        actHint.setFont(VanGoTheme.font(11, Font.PLAIN));
+        actHint.setFont(VanGoTheme.font(12, Font.PLAIN));
         actHint.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         ClarityButton btnApproveDispatch = new ClarityButton("Approve & Dispatch", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 13);
         btnApproveDispatch.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
         btnApproveDispatch.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        ClarityButton btnRejectEarly = new ClarityButton("Reject Early Departure", SEMANTIC_RED, Color.WHITE, SEMANTIC_RED, 13);
+        ClarityButton btnRejectEarly = new ClarityButton("Reject Early Request", SEMANTIC_RED, Color.WHITE, SEMANTIC_RED, 13);
         btnRejectEarly.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
         btnRejectEarly.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         actionCard.add(actTitle);
         actionCard.add(Box.createRigidArea(new Dimension(0, 6)));
         actionCard.add(actHint);
-        actionCard.add(Box.createRigidArea(new Dimension(0, 22)));
+        actionCard.add(Box.createRigidArea(new Dimension(0, 20)));
         actionCard.add(btnApproveDispatch);
         actionCard.add(Box.createRigidArea(new Dimension(0, 10)));
         actionCard.add(btnRejectEarly);
@@ -1646,7 +2170,7 @@ public class VanGoKiosk extends JFrame {
         btnApproveDispatch.addActionListener(e -> {
             int selectedRow = table.getSelectedRow();
             if (selectedRow < 0) {
-                JOptionPane.showMessageDialog(this, "Select a trip from the dispatch queue first.", "SELECTION REQUIRED", JOptionPane.WARNING_MESSAGE);
+                VanGoModernUI.warn(this, "Select a Trip", "Please click a trip row in the dispatch queue first.");
                 return;
             }
             String tripId = (String) modelDispatch.getValueAt(selectedRow, 0);
@@ -1659,13 +2183,18 @@ public class VanGoKiosk extends JFrame {
         btnRejectEarly.addActionListener(e -> {
             int selectedRow = table.getSelectedRow();
             if (selectedRow < 0) {
-                JOptionPane.showMessageDialog(this, "Select a trip to reject.", "SELECTION REQUIRED", JOptionPane.WARNING_MESSAGE);
+                VanGoModernUI.warn(this, "Select a Trip", "Please select a trip with an early departure request first.");
                 return;
             }
             String tripId = (String) modelDispatch.getValueAt(selectedRow, 0);
             Schedule sch = findScheduleById(tripId);
             if (sch != null && sch.getDriverDepartureRequested()) {
-                String reason = JOptionPane.showInputDialog(this, "Enter reason for rejecting early departure:", "Insufficient passengers — wait until van fills up");
+                String reason = VanGoModernUI.promptInput(
+                        this,
+                        "Reject Early Departure",
+                        "Provide a brief reason for the driver:",
+                        "Insufficient passengers — wait until van fills up"
+                );
                 if (reason == null) {
                     return;
                 }
@@ -1677,10 +2206,10 @@ public class VanGoKiosk extends JFrame {
                 sch.setState(Schedule.DispatchState.SCHEDULED);
                 sch.setRejectionReason(reason);
 
-                JOptionPane.showMessageDialog(this, "Early departure request rejected.\nVan continues boarding until full.", "REQUEST REJECTED", JOptionPane.INFORMATION_MESSAGE);
+                VanGoModernUI.info(this, "Request Rejected", "Early departure rejected. The van remains open for boarding.");
                 refreshAdminTables();
             } else {
-                JOptionPane.showMessageDialog(this, "Selected trip has no pending early departure request.", "INVALID SELECTION", JOptionPane.WARNING_MESSAGE);
+                VanGoModernUI.warn(this, "No Pending Request", "The selected trip does not have an active early departure request.");
             }
         });
 
@@ -1702,10 +2231,7 @@ public class VanGoKiosk extends JFrame {
             }
         };
         JTable table = createClarityTable(modelDispatchLog);
-        table.setRowHeight(40);
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(new LineBorder(BORDER_NEUTRAL, 1, true));
-        panel.add(scroll, BorderLayout.CENTER);
+        panel.add(VanGoModernUI.wrapTable(table), BorderLayout.CENTER);
         return panel;
     }
 
@@ -1720,16 +2246,15 @@ public class VanGoKiosk extends JFrame {
 
         if (!frontVan.getId().equals(schedule.getVan().getId())) {
             String message = String.format(
-                    "FCFS QUEUE ORDER LOCK!\n\n"
-                    + "Route: %s\n\n"
+                    "Route: %s\n"
                     + "Selected Van: %s (%s) — Queue #%d\n"
                     + "Queue #1 Leader: %s (%s) driven by %s\n\n"
-                    + "Queue #1 must depart (or be forfeited if absent) before later vans can depart.",
+                    + "Queue #1 must depart before later vans in line.",
                     dest,
                     schedule.getVan().getModel(), schedule.getVan().getPlateNumber(), driverQueue.positionOf(dest, schedule.getVan()),
                     frontVan.getModel(), frontVan.getPlateNumber(), frontVan.getDriver().getName()
             );
-            JOptionPane.showMessageDialog(this, message, "FCFS QUEUE LOCK", JOptionPane.WARNING_MESSAGE);
+            VanGoModernUI.warn(this, "FCFS Queue Order Lock", message);
             return;
         }
 
@@ -1738,21 +2263,19 @@ public class VanGoKiosk extends JFrame {
         int minRequired = (int) Math.ceil(cap * MIN_EARLY_LOAD_RATIO);
 
         if (!schedule.isFull() && !schedule.getDriverDepartureRequested()) {
-            JOptionPane.showMessageDialog(this,
-                    "CANNOT DISPATCH YET — VAN NOT FULL\n\n"
-                    + "Current Load: " + booked + " / " + cap + " passengers.\n"
-                    + "Under Fill-and-Depart rules, a van cannot proceed unless it is full (100%),\n"
-                    + "or the driver requests Early Departure with at least " + minRequired + " passengers (70% load).",
-                    "INSUFFICIENT PASSENGER LOAD", JOptionPane.WARNING_MESSAGE);
+            VanGoModernUI.warn(this,
+                    "Van Not Full Yet",
+                    "Current Load: " + booked + " / " + cap + " passengers.\n"
+                    + "A van must reach 100% capacity, or have an early departure request with at least "
+                    + minRequired + " passengers (70% load).");
             return;
         }
 
         if (!schedule.isFull() && booked < minRequired) {
-            JOptionPane.showMessageDialog(this,
-                    "EARLY DEPARTURE BLOCKED — TOO FEW PASSENGERS\n\n"
-                    + "Current Load: " + booked + " / " + cap + " passengers (Minimum required: " + minRequired + " seats / 70%).\n"
-                    + "The van cannot proceed on the " + dest + " route with insufficient passengers.",
-                    "MINIMUM LOAD NOT MET", JOptionPane.WARNING_MESSAGE);
+            VanGoModernUI.warn(this,
+                    "Minimum Load Not Met",
+                    "Current Load: " + booked + " / " + cap + " passengers.\n"
+                    + "At least " + minRequired + " passengers (70%) are required for early departure.");
             return;
         }
 
@@ -1765,21 +2288,20 @@ public class VanGoKiosk extends JFrame {
 
         Van nextInLine = driverQueue.peek(dest);
         String nextMsg = (nextInLine != null)
-                ? ("Next Boarding (#1 Now): " + nextInLine.getModel() + " [" + nextInLine.getPlateNumber() + "] — Driver: " + nextInLine.getDriver().getName())
+                ? ("Next Boarding (#1 Now): " + nextInLine.getModel() + " [" + nextInLine.getPlateNumber() + "] — " + nextInLine.getDriver().getName())
                 : ("No standby vans waiting in the " + dest + " queue.");
 
-        JOptionPane.showMessageDialog(this,
-                "TRIP DISPATCHED SUCCESSFULLY!\n\n"
-                + "Trip ID: " + schedule.getId() + "\n"
-                + "Route: " + dest + "\n"
+        VanGoModernUI.info(this,
+                "Trip Dispatched",
+                "Trip ID: " + schedule.getId() + " (" + dest + ")\n"
                 + "Passenger Load: " + booked + " / " + cap + "\n"
-                + "Dispatched Vehicle: " + schedule.getVan().getModel() + " (" + schedule.getVan().getPlateNumber() + ")\n"
+                + "Vehicle: " + schedule.getVan().getModel() + " (" + schedule.getVan().getPlateNumber() + ")\n"
                 + "Driver: " + schedule.getVan().getDriver().getName() + "\n\n"
-                + nextMsg,
-                "DISPATCH CONFIRMED", JOptionPane.INFORMATION_MESSAGE);
+                + nextMsg);
 
         refreshAdminTables();
         renderScheduleCards();
+        refreshWelcomeMetrics();
     }
 
     private JPanel buildDriverQueueAdminTab() {
@@ -1790,7 +2312,7 @@ public class VanGoKiosk extends JFrame {
         JPanel topFilter = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         topFilter.setOpaque(false);
 
-        JLabel lblFilter = new JLabel("Route Masterlist Filter:");
+        JLabel lblFilter = new JLabel("Filter Route:");
         lblFilter.setFont(VanGoTheme.font(13, Font.BOLD));
         lblFilter.setForeground(BRAND_NAVY);
 
@@ -1798,8 +2320,8 @@ public class VanGoKiosk extends JFrame {
         filterItems.add("All Routes (Masterlist)");
         filterItems.addAll(RouteCorridor.getKnownDestinations());
         cbAdminQueueRouteFilter = new JComboBox<>(filterItems.toArray(new String[0]));
-        cbAdminQueueRouteFilter.setFont(VanGoTheme.font(12, Font.PLAIN));
-        cbAdminQueueRouteFilter.setPreferredSize(new Dimension(230, 34));
+        VanGoModernUI.styleComboBox(cbAdminQueueRouteFilter);
+        cbAdminQueueRouteFilter.setPreferredSize(new Dimension(240, 38));
         cbAdminQueueRouteFilter.addActionListener(e -> refreshAdminTables());
 
         topFilter.add(lblFilter);
@@ -1813,37 +2335,35 @@ public class VanGoKiosk extends JFrame {
             }
         };
         JTable table = createClarityTable(modelQueue);
-        table.setRowHeight(42);
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(new LineBorder(BORDER_NEUTRAL, 1, true));
+        JScrollPane scroll = VanGoModernUI.wrapTable(table);
 
         JPanel ctrlCard = createClarityCard();
         ctrlCard.setLayout(new BoxLayout(ctrlCard, BoxLayout.Y_AXIS));
-        ctrlCard.setPreferredSize(new Dimension(295, 0));
+        ctrlCard.setPreferredSize(new Dimension(280, 0));
 
-        JLabel ctrlTitle = new JLabel("Queue Masterlist Controls");
+        JLabel ctrlTitle = new JLabel("Queue Actions");
         ctrlTitle.setFont(VanGoTheme.h3());
         ctrlTitle.setForeground(BRAND_NAVY);
         ctrlTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel ctrlDesc = new JLabel("<html><div style='width:245px; color:#475569;'>"
-                + "Select any queued van/driver row to update its <b>Queue Date</b> or <b>Forfeit</b> the slot if the driver is not present."
+        JLabel ctrlDesc = new JLabel("<html><div style='width:230px; color:#475569; line-height:1.45;'>"
+                + "Select a queued row to change its Queue Date or remove an absent driver."
                 + "</div></html>");
-        ctrlDesc.setFont(VanGoTheme.font(11, Font.PLAIN));
+        ctrlDesc.setFont(VanGoTheme.font(12, Font.PLAIN));
         ctrlDesc.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         ClarityButton btnEditDate = new ClarityButton("Edit Queue Date", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 13);
         btnEditDate.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
         btnEditDate.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        ClarityButton btnForfeit = new ClarityButton("Forfeit (Driver Not Present)", SEMANTIC_RED, Color.WHITE, SEMANTIC_RED, 13);
+        ClarityButton btnForfeit = new ClarityButton("Forfeit Absent Driver", SEMANTIC_RED, Color.WHITE, SEMANTIC_RED, 13);
         btnForfeit.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
         btnForfeit.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         ctrlCard.add(ctrlTitle);
         ctrlCard.add(Box.createRigidArea(new Dimension(0, 6)));
         ctrlCard.add(ctrlDesc);
-        ctrlCard.add(Box.createRigidArea(new Dimension(0, 22)));
+        ctrlCard.add(Box.createRigidArea(new Dimension(0, 20)));
         ctrlCard.add(btnEditDate);
         ctrlCard.add(Box.createRigidArea(new Dimension(0, 10)));
         ctrlCard.add(btnForfeit);
@@ -1851,7 +2371,7 @@ public class VanGoKiosk extends JFrame {
         btnEditDate.addActionListener(e -> {
             int row = table.getSelectedRow();
             if (row < 0) {
-                JOptionPane.showMessageDialog(this, "Select a queued van row first.", "SELECTION REQUIRED", JOptionPane.WARNING_MESSAGE);
+                VanGoModernUI.warn(this, "Select a Row", "Please select a queued van row first.");
                 return;
             }
             String route = (String) modelQueue.getValueAt(row, 0);
@@ -1862,27 +2382,24 @@ public class VanGoKiosk extends JFrame {
                 return;
             }
 
-            String newDate = (String) JOptionPane.showInputDialog(
+            String newDate = VanGoModernUI.promptInput(
                     this,
-                    "Edit Queue Date for " + targetVan.getModel() + " (" + plate + ") on " + route + " route:\n(Format: YYYY-MM-DD)",
-                    "EDIT QUEUE DATE",
-                    JOptionPane.PLAIN_MESSAGE,
-                    null,
-                    null,
+                    "Edit Queue Date",
+                    "Enter new Queue Date (YYYY-MM-DD) for " + targetVan.getModel() + " (" + plate + "):",
                     currentDate
             );
             if (newDate != null && !newDate.trim().isEmpty()) {
                 setQueueDate(route, targetVan, newDate.trim());
                 refreshAdminTables();
                 renderScheduleCards();
-                JOptionPane.showMessageDialog(this, "Queue date updated to " + newDate.trim() + ".", "QUEUE DATE UPDATED", JOptionPane.INFORMATION_MESSAGE);
+                VanGoModernUI.info(this, "Queue Date Updated", "Updated queue date to " + newDate.trim() + ".");
             }
         });
 
         btnForfeit.addActionListener(e -> {
             int row = table.getSelectedRow();
             if (row < 0) {
-                JOptionPane.showMessageDialog(this, "Select a queued van/driver row to forfeit.", "SELECTION REQUIRED", JOptionPane.WARNING_MESSAGE);
+                VanGoModernUI.warn(this, "Select a Row", "Please select a queued driver row to forfeit.");
                 return;
             }
             String route = (String) modelQueue.getValueAt(row, 0);
@@ -1894,18 +2411,15 @@ public class VanGoKiosk extends JFrame {
                 return;
             }
 
-            int confirm = JOptionPane.showConfirmDialog(
+            boolean confirmed = VanGoModernUI.confirm(
                     this,
-                    "FORFEIT QUEUE SLOT — DRIVER NOT PRESENT?\n\n"
-                    + "Route: " + route + "\n"
-                    + "Queue Position: " + qPosStr + "\n"
-                    + "Driver: " + driverName + " (" + plate + ")\n\n"
-                    + "This will remove the absent driver from the " + route + " queue and immediately promote the next van in line.",
-                    "CONFIRM QUEUE FORFEIT",
-                    JOptionPane.YES_NO_OPTION,
-                    JOptionPane.WARNING_MESSAGE
+                    "Forfeit Queue Slot",
+                    "Remove " + driverName + " (" + plate + ") at " + qPosStr + " on the " + route + " route?\n"
+                    + "The next van in line will move up immediately.",
+                    "Forfeit Slot",
+                    "Cancel"
             );
-            if (confirm == JOptionPane.YES_OPTION) {
+            if (confirmed) {
                 forfeitDriverFromRoute(route, targetVan);
             }
         });
@@ -1926,20 +2440,20 @@ public class VanGoKiosk extends JFrame {
 
         Van nextUp = driverQueue.peek(route);
         String promoMsg = (nextUp != null)
-                ? ("Promoted to #1 Boarding Now: " + nextUp.getModel() + " (" + nextUp.getPlateNumber() + ") — Driver: " + nextUp.getDriver().getName())
-                : ("No other vans currently waiting in the " + route + " queue.");
+                ? ("Promoted to #1 Boarding: " + nextUp.getModel() + " (" + nextUp.getPlateNumber() + ") — " + nextUp.getDriver().getName())
+                : ("No other vans waiting in the " + route + " queue.");
 
         refreshAdminTables();
         renderScheduleCards();
+        refreshWelcomeMetrics();
         if (loggedInDriver != null) {
             renderDriverDashboard();
         }
 
-        JOptionPane.showMessageDialog(this,
-                "QUEUE SLOT FORFEITED (DRIVER ABSENT)\n\n"
-                + "Removed: " + van.getDriver().getName() + " (" + van.getPlateNumber() + ") from " + route + "\n"
-                + promoMsg,
-                "FORFEIT PROCESSED", JOptionPane.INFORMATION_MESSAGE);
+        VanGoModernUI.info(this,
+                "Queue Slot Forfeited",
+                "Removed: " + van.getDriver().getName() + " (" + van.getPlateNumber() + ") from " + route + "\n\n"
+                + promoMsg);
     }
 
     private Van findVanByPlate(String plate) {
@@ -1949,6 +2463,30 @@ public class VanGoKiosk extends JFrame {
         for (Van v : vans) {
             if (v.getPlateNumber().equalsIgnoreCase(plate.trim())) {
                 return v;
+            }
+        }
+        return null;
+    }
+
+    private Van findVanById(String id) {
+        if (id == null) {
+            return null;
+        }
+        for (Van v : vans) {
+            if (v.getId().equalsIgnoreCase(id.trim())) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    private Driver findDriverById(String id) {
+        if (id == null) {
+            return null;
+        }
+        for (Driver d : drivers) {
+            if (d.getId().equalsIgnoreCase(id.trim())) {
+                return d;
             }
         }
         return null;
@@ -1968,7 +2506,7 @@ public class VanGoKiosk extends JFrame {
         title.setForeground(BRAND_NAVY);
         title.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JTextField txtSearch = createClarityTextField();
+        JTextField txtSearch = VanGoModernUI.createStyledTextField("Enter Booking Ref (e.g. VG-123456)");
         txtSearch.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
         txtSearch.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -1982,16 +2520,19 @@ public class VanGoKiosk extends JFrame {
         btnConfirmPay.setEnabled(false);
 
         left.add(title);
-        left.add(Box.createRigidArea(new Dimension(0, 20)));
+        left.add(Box.createRigidArea(new Dimension(0, 16)));
         left.add(txtSearch);
-        left.add(Box.createRigidArea(new Dimension(0, 8)));
+        left.add(Box.createRigidArea(new Dimension(0, 10)));
         left.add(btnSearch);
         left.add(Box.createVerticalGlue());
         left.add(btnConfirmPay);
 
         JTextArea txtReceipt = new JTextArea();
         txtReceipt.setEditable(false);
+        txtReceipt.setFont(VanGoTheme.body());
+        txtReceipt.setBorder(new EmptyBorder(18, 20, 18, 20));
         JScrollPane scroll = new JScrollPane(txtReceipt);
+        scroll.setBorder(new LineBorder(BORDER_NEUTRAL, 1, true));
 
         btnSearch.addActionListener(e -> {
             String ref = txtSearch.getText().trim();
@@ -2000,7 +2541,7 @@ public class VanGoKiosk extends JFrame {
                 txtReceipt.setText(
                         "BOOKING REFERENCE: " + b.getReferenceNo() + "\n"
                         + "Passenger: " + b.getPassengerName() + " (" + b.getPassengerContact() + ")\n"
-                        + "Destination: " + b.getSchedule().getDestination() + "\n"
+                        + "Route Van: " + b.getSchedule().getDestination() + "\n"
                         + "Dispatch Rule: " + b.getSchedule().getDepartureTime() + "\n"
                         + "Seats: " + b.getSelectedSeats() + "\n"
                         + "Total Due: ₱" + String.format("%.2f", b.getTotalAmount()) + "\n"
@@ -2021,6 +2562,7 @@ public class VanGoKiosk extends JFrame {
                 txtReceipt.append("\n\n>>> PAYMENT CONFIRMED AT "
                         + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + " <<<");
                 btnConfirmPay.setEnabled(false);
+                VanGoModernUI.info(this, "Payment Confirmed", "Boarding pass issued for " + b.getPassengerName() + ".");
             }
         });
 
@@ -2034,7 +2576,7 @@ public class VanGoKiosk extends JFrame {
         panel.setBorder(new EmptyBorder(16, 16, 16, 16));
         panel.setOpaque(false);
 
-        String[] cols = {"ID", "Destination", "Queue #", "Queue Date", "Dispatch Rule", "Fare", "Assigned Van", "Driver"};
+        String[] cols = {"ID", "Destination", "Queue #", "Queue Date", "Dispatch Rule", "End Fare", "Assigned Van", "Driver"};
         modelSchedules = new DefaultTableModel(cols, 0) {
             @Override
             public boolean isCellEditable(int r, int c) {
@@ -2042,14 +2584,184 @@ public class VanGoKiosk extends JFrame {
             }
         };
         JTable table = createClarityTable(modelSchedules);
-        panel.add(new JScrollPane(table), BorderLayout.CENTER);
+        panel.add(VanGoModernUI.wrapTable(table), BorderLayout.CENTER);
         return panel;
     }
 
-    private JPanel buildVansAdminTab() {
-        JPanel panel = new JPanel(new BorderLayout(15, 0));
+    // ==================== STOP FARES TAB (PER-STOP FARE PRICING) ====================
+
+    private JPanel buildStopFaresAdminTab() {
+        JPanel panel = new JPanel(new BorderLayout(16, 0));
         panel.setBorder(new EmptyBorder(16, 16, 16, 16));
         panel.setOpaque(false);
+
+        String[] cols = {"Origin Terminal", "Drop-Off Stop", "Fare per Seat (PHP)"};
+        modelStopFares = new DefaultTableModel(cols, 0) {
+            @Override
+            public boolean isCellEditable(int r, int c) {
+                return false;
+            }
+        };
+        JTable table = createClarityTable(modelStopFares);
+        JScrollPane scroll = VanGoModernUI.wrapTable(table);
+
+        JPanel actionCard = createClarityCard();
+        actionCard.setLayout(new BoxLayout(actionCard, BoxLayout.Y_AXIS));
+        actionCard.setPreferredSize(new Dimension(290, 0));
+
+        JLabel title = new JLabel("Stop Fare Tariff");
+        title.setFont(VanGoTheme.h3());
+        title.setForeground(BRAND_NAVY);
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel hint = new JLabel("<html><div style='width:240px; color:#475569; line-height:1.45;'>"
+                + "All trips originate from <b>Ormoc City Terminal</b>. Set or update the fare price for each individual drop-off stop."
+                + "</div></html>");
+        hint.setFont(VanGoTheme.font(12, Font.PLAIN));
+        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        ClarityButton btnAddStopFare = new ClarityButton("+ Add Stop Fare", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 13);
+        btnAddStopFare.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        btnAddStopFare.setAlignmentX(Component.LEFT_ALIGNMENT);
+        btnAddStopFare.addActionListener(e -> showAddOrEditStopFareDialog(null));
+
+        ClarityButton btnEditStopFare = new ClarityButton("Edit Selected Stop Fare", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 13);
+        btnEditStopFare.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        btnEditStopFare.setAlignmentX(Component.LEFT_ALIGNMENT);
+        btnEditStopFare.addActionListener(e -> {
+            int row = table.getSelectedRow();
+            if (row < 0) {
+                VanGoModernUI.warn(this, "Select a Stop", "Please click a stop row in the table first to edit its fare.");
+                return;
+            }
+            String stopName = (String) modelStopFares.getValueAt(row, 1);
+            showAddOrEditStopFareDialog(stopName);
+        });
+
+        actionCard.add(title);
+        actionCard.add(Box.createRigidArea(new Dimension(0, 6)));
+        actionCard.add(hint);
+        actionCard.add(Box.createRigidArea(new Dimension(0, 20)));
+        actionCard.add(btnAddStopFare);
+        actionCard.add(Box.createRigidArea(new Dimension(0, 10)));
+        actionCard.add(btnEditStopFare);
+
+        panel.add(scroll, BorderLayout.CENTER);
+        panel.add(actionCard, BorderLayout.EAST);
+        return panel;
+    }
+
+    private void showAddOrEditStopFareDialog(String existingStopName) {
+        boolean isEdit = (existingStopName != null);
+
+        JPanel form = new JPanel();
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+
+        JLabel lblOrigin = new JLabel("Origin Terminal: Ormoc City (Fixed)");
+        lblOrigin.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblOrigin.setForeground(BRAND_ORANGE);
+        lblOrigin.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel lblStop = new JLabel("Drop-Off Stop Name *");
+        lblStop.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblStop.setForeground(BRAND_NAVY);
+        lblStop.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JTextField txtStopName = createClarityTextField();
+        txtStopName.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        txtStopName.setAlignmentX(Component.LEFT_ALIGNMENT);
+        if (isEdit) {
+            txtStopName.setText(existingStopName);
+            txtStopName.setEditable(false);
+        }
+
+        JLabel lblFare = new JLabel("Fare Price in PHP (₱) *");
+        lblFare.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblFare.setForeground(BRAND_NAVY);
+        lblFare.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JTextField txtFare = createClarityTextField();
+        txtFare.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        txtFare.setAlignmentX(Component.LEFT_ALIGNMENT);
+        if (isEdit) {
+            txtFare.setText(String.format("%.2f", getFareForStop(existingStopName)));
+        }
+
+        form.add(lblOrigin);
+        form.add(Box.createRigidArea(new Dimension(0, 10)));
+        form.add(lblStop);
+        form.add(Box.createRigidArea(new Dimension(0, 4)));
+        form.add(txtStopName);
+        form.add(Box.createRigidArea(new Dimension(0, 10)));
+        form.add(lblFare);
+        form.add(Box.createRigidArea(new Dimension(0, 4)));
+        form.add(txtFare);
+
+        JScrollPane formScroll = wrapFormInScroll(form, 440, 220);
+
+        while (true) {
+            boolean saved = VanGoModernUI.promptCustomPanel(
+                    this,
+                    isEdit ? ("Edit Stop Fare — " + existingStopName) : "Add New Stop Fare",
+                    "TARIFF",
+                    formScroll,
+                    "Save Fare"
+            );
+            if (!saved) {
+                return;
+            }
+
+            String stopName = txtStopName.getText().trim();
+            String fareStr = txtFare.getText().trim();
+
+            if (stopName.isEmpty() || fareStr.isEmpty()) {
+                VanGoModernUI.warn(this, "Missing Details", "Please enter both the stop name and fare amount.");
+                continue;
+            }
+
+            if (stopName.equalsIgnoreCase("Ormoc City") || stopName.equalsIgnoreCase("Ormoc")) {
+                VanGoModernUI.warn(this, "Invalid Stop", "Ormoc City is the starting terminal and cannot be added as a drop-off stop.");
+                continue;
+            }
+
+            double fareVal;
+            try {
+                fareVal = Double.parseDouble(fareStr);
+                if (fareVal <= 0) {
+                    VanGoModernUI.warn(this, "Invalid Fare", "Fare amount must be greater than ₱0.00.");
+                    continue;
+                }
+            } catch (NumberFormatException ex) {
+                VanGoModernUI.warn(this, "Invalid Fare", "Please enter a valid numeric price (e.g., 180 or 180.00).");
+                continue;
+            }
+
+            stopFares.put(stopName, fareVal);
+
+            for (Schedule s : schedules) {
+                if (s.getDestination().equalsIgnoreCase(stopName)) {
+                    s.setFare(fareVal);
+                }
+            }
+
+            refreshAdminTables();
+            renderScheduleCards();
+
+            VanGoModernUI.info(this,
+                    "Stop Fare Saved",
+                    "Route: Ormoc City → " + stopName + "\n"
+                    + "Updated Fare: ₱" + String.format("%.2f", fareVal));
+            return;
+        }
+    }
+
+    // ==================== ADD & EDIT VAN (FLEET TAB) ====================
+
+    private JPanel buildVansAdminTab() {
+        JPanel panel = new JPanel(new BorderLayout(16, 0));
+        panel.setBorder(new EmptyBorder(16, 16, 16, 16));
+        panel.setOpaque(false);
+
         String[] cols = {"ID", "Model", "Plate Number", "Capacity", "Driver"};
         modelVans = new DefaultTableModel(cols, 0) {
             @Override
@@ -2057,14 +2769,239 @@ public class VanGoKiosk extends JFrame {
                 return false;
             }
         };
-        panel.add(new JScrollPane(createClarityTable(modelVans)), BorderLayout.CENTER);
+        JTable table = createClarityTable(modelVans);
+        JScrollPane scroll = VanGoModernUI.wrapTable(table);
+
+        JPanel actionCard = createClarityCard();
+        actionCard.setLayout(new BoxLayout(actionCard, BoxLayout.Y_AXIS));
+        actionCard.setPreferredSize(new Dimension(280, 0));
+
+        JLabel title = new JLabel("Fleet Management");
+        title.setFont(VanGoTheme.h3());
+        title.setForeground(BRAND_NAVY);
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel hint = new JLabel("<html><div style='width:230px; color:#475569; line-height:1.45;'>"
+                + "Register a new van or select an existing row in the table to edit its plate, capacity, or driver."
+                + "</div></html>");
+        hint.setFont(VanGoTheme.font(12, Font.PLAIN));
+        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        ClarityButton btnAddVan = new ClarityButton("+ Add Van", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 13);
+        btnAddVan.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        btnAddVan.setAlignmentX(Component.LEFT_ALIGNMENT);
+        btnAddVan.addActionListener(e -> showAddOrEditVanDialog(null));
+
+        ClarityButton btnEditVan = new ClarityButton("Edit Selected Van", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 13);
+        btnEditVan.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        btnEditVan.setAlignmentX(Component.LEFT_ALIGNMENT);
+        btnEditVan.addActionListener(e -> {
+            int row = table.getSelectedRow();
+            if (row < 0) {
+                VanGoModernUI.warn(this, "Select a Van", "Please select a van row in the table first to edit its details.");
+                return;
+            }
+            String vanId = (String) modelVans.getValueAt(row, 0);
+            Van target = findVanById(vanId);
+            if (target != null) {
+                showAddOrEditVanDialog(target);
+            }
+        });
+
+        actionCard.add(title);
+        actionCard.add(Box.createRigidArea(new Dimension(0, 6)));
+        actionCard.add(hint);
+        actionCard.add(Box.createRigidArea(new Dimension(0, 20)));
+        actionCard.add(btnAddVan);
+        actionCard.add(Box.createRigidArea(new Dimension(0, 10)));
+        actionCard.add(btnEditVan);
+
+        panel.add(scroll, BorderLayout.CENTER);
+        panel.add(actionCard, BorderLayout.EAST);
         return panel;
     }
 
+    private void showAddOrEditVanDialog(Van existingVan) {
+        if (drivers.isEmpty()) {
+            VanGoModernUI.warn(this, "No Drivers Available", "Please add a driver first before registering or editing a van.");
+            return;
+        }
+
+        boolean isEdit = (existingVan != null);
+        String vanId = isEdit ? existingVan.getId() : String.format("VAN%02d", vans.size() + 1);
+
+        JPanel form = new JPanel();
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+
+        JLabel lblIdInfo = new JLabel((isEdit ? "Editing Van ID: " : "Assigned Van ID: ") + vanId);
+        lblIdInfo.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblIdInfo.setForeground(BRAND_ORANGE);
+        lblIdInfo.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel lblModel = new JLabel("Vehicle Model *");
+        lblModel.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblModel.setForeground(BRAND_NAVY);
+        lblModel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        String[] models = {
+            MODEL_HIACE_COMMUTER,
+            MODEL_HIACE_DELUXE,
+            MODEL_NISSAN_NV350,
+            MODEL_NISSAN_URVAN
+        };
+        JComboBox<String> cbModel = new JComboBox<>(models);
+        VanGoModernUI.styleComboBox(cbModel);
+        cbModel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        cbModel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        if (isEdit) {
+            cbModel.setSelectedItem(existingVan.getModel());
+        }
+
+        JLabel lblPlate = new JLabel("Plate Number * (e.g., HAA-1234 or NC-1092)");
+        lblPlate.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblPlate.setForeground(BRAND_NAVY);
+        lblPlate.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JTextField txtPlate = createClarityTextField();
+        txtPlate.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        txtPlate.setAlignmentX(Component.LEFT_ALIGNMENT);
+        if (isEdit) {
+            txtPlate.setText(existingVan.getPlateNumber());
+        }
+
+        JLabel lblCap = new JLabel("Passenger Capacity * (e.g., 14 or 15)");
+        lblCap.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblCap.setForeground(BRAND_NAVY);
+        lblCap.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JTextField txtCap = createClarityTextField();
+        txtCap.setText(isEdit ? String.valueOf(existingVan.getCapacity()) : "14");
+        txtCap.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        txtCap.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel lblDriver = new JLabel("Assigned Driver *");
+        lblDriver.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblDriver.setForeground(BRAND_NAVY);
+        lblDriver.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JComboBox<Driver> cbDriver = new JComboBox<>(drivers.toArray(new Driver[0]));
+        VanGoModernUI.styleComboBox(cbDriver);
+        cbDriver.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        cbDriver.setAlignmentX(Component.LEFT_ALIGNMENT);
+        if (isEdit && existingVan.getDriver() != null) {
+            cbDriver.setSelectedItem(existingVan.getDriver());
+        }
+
+        form.add(lblIdInfo);
+        form.add(Box.createRigidArea(new Dimension(0, 10)));
+        form.add(lblModel);
+        form.add(Box.createRigidArea(new Dimension(0, 4)));
+        form.add(cbModel);
+        form.add(Box.createRigidArea(new Dimension(0, 10)));
+        form.add(lblPlate);
+        form.add(Box.createRigidArea(new Dimension(0, 4)));
+        form.add(txtPlate);
+        form.add(Box.createRigidArea(new Dimension(0, 10)));
+        form.add(lblCap);
+        form.add(Box.createRigidArea(new Dimension(0, 4)));
+        form.add(txtCap);
+        form.add(Box.createRigidArea(new Dimension(0, 10)));
+        form.add(lblDriver);
+        form.add(Box.createRigidArea(new Dimension(0, 4)));
+        form.add(cbDriver);
+
+        // Wrap in a JScrollPane so Assigned Driver is always reachable by scrolling
+        JScrollPane formScroll = wrapFormInScroll(form, 440, 270);
+
+        while (true) {
+            boolean saved = VanGoModernUI.promptCustomPanel(
+                    this,
+                    isEdit ? ("Edit Van — " + vanId) : "Register New Van",
+                    "FLEET",
+                    formScroll,
+                    isEdit ? "Update Van" : "Save Van"
+            );
+            if (!saved) {
+                return;
+            }
+
+            String model = (String) cbModel.getSelectedItem();
+            String plate = txtPlate.getText().trim().toUpperCase();
+            String capStr = txtCap.getText().trim();
+            Driver selectedDriver = (Driver) cbDriver.getSelectedItem();
+
+            if (model == null || plate.isEmpty() || capStr.isEmpty() || selectedDriver == null) {
+                VanGoModernUI.warn(this, "Required Details Missing", "Please complete Model, Plate Number, Capacity, and Assigned Driver.");
+                continue;
+            }
+
+            Van duplicatePlateVan = findVanByPlate(plate);
+            if (duplicatePlateVan != null && (!isEdit || !duplicatePlateVan.getId().equals(existingVan.getId()))) {
+                VanGoModernUI.warn(this, "Duplicate Plate Number", "A van with plate number '" + plate + "' is already registered.");
+                continue;
+            }
+
+            int capacity;
+            try {
+                capacity = Integer.parseInt(capStr);
+                if (capacity < 4 || capacity > 30) {
+                    VanGoModernUI.warn(this, "Invalid Capacity", "Please enter a valid van seating capacity between 4 and 30.");
+                    continue;
+                }
+            } catch (NumberFormatException ex) {
+                VanGoModernUI.warn(this, "Invalid Capacity", "Capacity must be a whole number (e.g., 14 or 15).");
+                continue;
+            }
+
+            String bgImage = resolveLayoutImageForModel(model);
+            if (isEdit) {
+                existingVan.setModel(model);
+                existingVan.setPlateNumber(plate);
+                existingVan.setCapacity(capacity);
+                existingVan.setDriver(selectedDriver);
+                existingVan.setLayoutImagePath(bgImage);
+            } else {
+                Van newVan = new Van(vanId, model, plate, capacity, selectedDriver, bgImage);
+                vans.add(newVan);
+            }
+
+            refreshAdminTables();
+            renderScheduleCards();
+            if (loggedInDriver != null) {
+                renderDriverDashboard();
+            }
+
+            VanGoModernUI.info(this,
+                    isEdit ? "Van Updated" : "Van Registered",
+                    "Van ID: " + vanId + "\n"
+                    + "Model: " + model + "\n"
+                    + "Plate Number: " + plate + "\n"
+                    + "Capacity: " + capacity + " seats\n"
+                    + "Assigned Driver: " + selectedDriver.getName());
+            return;
+        }
+    }
+
+    private String resolveLayoutImageForModel(String model) {
+        if (MODEL_HIACE_DELUXE.equalsIgnoreCase(model)) {
+            return VanLayout.IMG_DELUXE;
+        }
+        if (MODEL_NISSAN_NV350.equalsIgnoreCase(model)) {
+            return VanLayout.IMG_NV350;
+        }
+        if (MODEL_NISSAN_URVAN.equalsIgnoreCase(model)) {
+            return VanLayout.IMG_CARGO;
+        }
+        return VanLayout.IMG_COMMUTER;
+    }
+
+    // ==================== ADD & EDIT DRIVER (DRIVERS TAB) ====================
+
     private JPanel buildDriversAdminTab() {
-        JPanel panel = new JPanel(new BorderLayout(15, 0));
+        JPanel panel = new JPanel(new BorderLayout(16, 0));
         panel.setBorder(new EmptyBorder(16, 16, 16, 16));
         panel.setOpaque(false);
+
         String[] cols = {"ID", "Full Name", "License Number", "Phone"};
         modelDrivers = new DefaultTableModel(cols, 0) {
             @Override
@@ -2072,21 +3009,190 @@ public class VanGoKiosk extends JFrame {
                 return false;
             }
         };
-        panel.add(new JScrollPane(createClarityTable(modelDrivers)), BorderLayout.CENTER);
+        JTable table = createClarityTable(modelDrivers);
+        JScrollPane scroll = VanGoModernUI.wrapTable(table);
+
+        JPanel actionCard = createClarityCard();
+        actionCard.setLayout(new BoxLayout(actionCard, BoxLayout.Y_AXIS));
+        actionCard.setPreferredSize(new Dimension(280, 0));
+
+        JLabel title = new JLabel("Driver Registry");
+        title.setFont(VanGoTheme.h3());
+        title.setForeground(BRAND_NAVY);
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel hint = new JLabel("<html><div style='width:230px; color:#475569; line-height:1.45;'>"
+                + "Register a new driver or select an existing row in the table to edit their name, license, or phone."
+                + "</div></html>");
+        hint.setFont(VanGoTheme.font(12, Font.PLAIN));
+        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        ClarityButton btnAddDriver = new ClarityButton("+ Add Driver", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 13);
+        btnAddDriver.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        btnAddDriver.setAlignmentX(Component.LEFT_ALIGNMENT);
+        btnAddDriver.addActionListener(e -> showAddOrEditDriverDialog(null));
+
+        ClarityButton btnEditDriver = new ClarityButton("Edit Selected Driver", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 13);
+        btnEditDriver.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        btnEditDriver.setAlignmentX(Component.LEFT_ALIGNMENT);
+        btnEditDriver.addActionListener(e -> {
+            int row = table.getSelectedRow();
+            if (row < 0) {
+                VanGoModernUI.warn(this, "Select a Driver", "Please select a driver row in the table first to edit their info.");
+                return;
+            }
+            String drvId = (String) modelDrivers.getValueAt(row, 0);
+            Driver target = findDriverById(drvId);
+            if (target != null) {
+                showAddOrEditDriverDialog(target);
+            }
+        });
+
+        actionCard.add(title);
+        actionCard.add(Box.createRigidArea(new Dimension(0, 6)));
+        actionCard.add(hint);
+        actionCard.add(Box.createRigidArea(new Dimension(0, 20)));
+        actionCard.add(btnAddDriver);
+        actionCard.add(Box.createRigidArea(new Dimension(0, 10)));
+        actionCard.add(btnEditDriver);
+
+        panel.add(scroll, BorderLayout.CENTER);
+        panel.add(actionCard, BorderLayout.EAST);
         return panel;
     }
+
+    private void showAddOrEditDriverDialog(Driver existingDriver) {
+        boolean isEdit = (existingDriver != null);
+        String drvId = isEdit ? existingDriver.getId() : String.format("DRV%02d", drivers.size() + 1);
+
+        JPanel form = new JPanel();
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+
+        JLabel lblIdInfo = new JLabel((isEdit ? "Editing Driver ID: " : "Assigned Driver ID: ") + drvId);
+        lblIdInfo.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblIdInfo.setForeground(BRAND_ORANGE);
+        lblIdInfo.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel lblName = new JLabel("Full Name *");
+        lblName.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblName.setForeground(BRAND_NAVY);
+        lblName.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JTextField txtName = createClarityTextField();
+        txtName.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        txtName.setAlignmentX(Component.LEFT_ALIGNMENT);
+        if (isEdit) {
+            txtName.setText(existingDriver.getName());
+        }
+
+        JLabel lblLicense = new JLabel("Driver's License Number * (e.g., D05-24-123456)");
+        lblLicense.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblLicense.setForeground(BRAND_NAVY);
+        lblLicense.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JTextField txtLicense = createClarityTextField();
+        txtLicense.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        txtLicense.setAlignmentX(Component.LEFT_ALIGNMENT);
+        if (isEdit) {
+            txtLicense.setText(existingDriver.getLicenseNo());
+        }
+
+        JLabel lblPhone = new JLabel("Mobile Contact Number * (e.g., 0917-555-1234)");
+        lblPhone.setFont(VanGoTheme.font(12, Font.BOLD));
+        lblPhone.setForeground(BRAND_NAVY);
+        lblPhone.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JTextField txtPhone = createClarityTextField();
+        txtPhone.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        txtPhone.setAlignmentX(Component.LEFT_ALIGNMENT);
+        if (isEdit) {
+            txtPhone.setText(existingDriver.getPhone());
+        }
+
+        form.add(lblIdInfo);
+        form.add(Box.createRigidArea(new Dimension(0, 10)));
+        form.add(lblName);
+        form.add(Box.createRigidArea(new Dimension(0, 4)));
+        form.add(txtName);
+        form.add(Box.createRigidArea(new Dimension(0, 10)));
+        form.add(lblLicense);
+        form.add(Box.createRigidArea(new Dimension(0, 4)));
+        form.add(txtLicense);
+        form.add(Box.createRigidArea(new Dimension(0, 10)));
+        form.add(lblPhone);
+        form.add(Box.createRigidArea(new Dimension(0, 4)));
+        form.add(txtPhone);
+
+        JScrollPane formScroll = wrapFormInScroll(form, 440, 260);
+
+        while (true) {
+            boolean saved = VanGoModernUI.promptCustomPanel(
+                    this,
+                    isEdit ? ("Edit Driver — " + drvId) : "Add New Driver",
+                    "DRIVER",
+                    formScroll,
+                    isEdit ? "Update Driver" : "Save Driver"
+            );
+            if (!saved) {
+                return;
+            }
+
+            String fullName = txtName.getText().trim();
+            String licenseNo = txtLicense.getText().trim().toUpperCase();
+            String phone = txtPhone.getText().trim();
+
+            if (fullName.isEmpty() || licenseNo.isEmpty() || phone.isEmpty()) {
+                VanGoModernUI.warn(this, "Required Details Missing", "Please fill in Full Name, License Number, and Mobile Contact Number.");
+                continue;
+            }
+
+            boolean duplicateLicense = drivers.stream()
+                    .anyMatch(d -> d.getLicenseNo().equalsIgnoreCase(licenseNo)
+                            && (!isEdit || !d.getId().equals(existingDriver.getId())));
+            if (duplicateLicense) {
+                VanGoModernUI.warn(this, "Duplicate License", "A driver with license number '" + licenseNo + "' already exists.");
+                continue;
+            }
+
+            if (isEdit) {
+                existingDriver.setName(fullName);
+                existingDriver.setLicenseNo(licenseNo);
+                existingDriver.setPhone(phone);
+            } else {
+                Driver newDriver = new Driver(drvId, fullName, licenseNo, phone);
+                drivers.add(newDriver);
+            }
+
+            refreshAdminTables();
+            refreshDriverLoginDropdown();
+            renderScheduleCards();
+            if (loggedInDriver != null) {
+                renderDriverDashboard();
+            }
+
+            VanGoModernUI.info(this,
+                    isEdit ? "Driver Updated" : "Driver Added",
+                    "Driver ID: " + drvId + "\n"
+                    + "Full Name: " + fullName + "\n"
+                    + "License Number: " + licenseNo + "\n"
+                    + "Contact: " + phone);
+            return;
+        }
+    }
+
+    // ==================== DRIVER CONSOLE ====================
 
     private JPanel buildDriverDashboardView() {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
-        root.add(createStatusHeader("Driver Operational Console", "Fill-and-Depart FCFS Lineup & Route Masterlist", false, false), BorderLayout.NORTH);
+        root.add(createStatusHeader("Driver Console", "Queue Lineup & Trip Status", false, false), BorderLayout.NORTH);
 
         JPanel content = new JPanel(new BorderLayout(20, 16));
         content.setBorder(new EmptyBorder(20, 30, 16, 30));
         content.setOpaque(false);
 
         JPanel driverCard = createClarityCard();
-        driverCard.setLayout(new BorderLayout(15, 12));
+        driverCard.setLayout(new BorderLayout(15, 10));
 
         JPanel infoGroup = new JPanel();
         infoGroup.setLayout(new BoxLayout(infoGroup, BoxLayout.Y_AXIS));
@@ -2110,40 +3216,26 @@ public class VanGoKiosk extends JFrame {
         infoGroup.add(Box.createRigidArea(new Dimension(0, 6)));
         infoGroup.add(lblDriverQueueStatus);
 
-        JPanel queueActionBar = new JPanel();
-        queueActionBar.setLayout(new BoxLayout(queueActionBar, BoxLayout.Y_AXIS));
+        JPanel queueActionBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 8));
         queueActionBar.setOpaque(false);
 
-        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 2));
-        row1.setOpaque(false);
-
-        JLabel lblDestPick = new JLabel("Select Route:");
-        lblDestPick.setFont(VanGoTheme.font(12, Font.BOLD));
+        JLabel lblDestPick = new JLabel("Destination:");
+        lblDestPick.setFont(VanGoTheme.font(13, Font.BOLD));
         lblDestPick.setForeground(BRAND_NAVY);
 
         List<String> availableDestinations = new ArrayList<>(RouteCorridor.getKnownDestinations());
         cbDriverQueueDest = new JComboBox<>(availableDestinations.toArray(new String[0]));
-        cbDriverQueueDest.setFont(VanGoTheme.font(12, Font.PLAIN));
-        cbDriverQueueDest.setPreferredSize(new Dimension(210, 36));
+        VanGoModernUI.styleComboBox(cbDriverQueueDest);
+        cbDriverQueueDest.setPreferredSize(new Dimension(210, 40));
         cbDriverQueueDest.addActionListener(e -> refreshDriverRouteQueueTable());
 
-        ClarityButton btnJoinQueue = new ClarityButton("+ List Van into Route Queue (Fill-and-Depart)", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 12);
-        btnJoinQueue.setPreferredSize(new Dimension(300, 36));
+        ClarityButton btnJoinQueue = new ClarityButton("+ Join Route Queue", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 13);
+        btnJoinQueue.setPreferredSize(new Dimension(190, 40));
         btnJoinQueue.addActionListener(e -> handleDriverJoinQueue());
 
-        row1.add(lblDestPick);
-        row1.add(cbDriverQueueDest);
-        row1.add(btnJoinQueue);
-
-        JLabel lblRuleHint = new JLabel("No fixed departure clock — queue order is strictly FCFS; van departs when full.");
-        lblRuleHint.setFont(VanGoTheme.font(11, Font.ITALIC));
-        lblRuleHint.setForeground(TEXT_MUTED);
-        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        row2.setOpaque(false);
-        row2.add(lblRuleHint);
-
-        queueActionBar.add(row1);
-        queueActionBar.add(row2);
+        queueActionBar.add(lblDestPick);
+        queueActionBar.add(cbDriverQueueDest);
+        queueActionBar.add(btnJoinQueue);
 
         driverCard.add(infoGroup, BorderLayout.WEST);
         driverCard.add(queueActionBar, BorderLayout.EAST);
@@ -2163,12 +3255,12 @@ public class VanGoKiosk extends JFrame {
         JPanel routeQueueCard = createClarityCard();
         routeQueueCard.setLayout(new BorderLayout(0, 10));
 
-        lblRouteQueueHeader = new JLabel("Route Queue Masterlist — Tacloban City (FCFS Order)");
+        lblRouteQueueHeader = new JLabel("Route Queue — Tacloban City");
         lblRouteQueueHeader.setFont(VanGoTheme.h3());
         lblRouteQueueHeader.setForeground(BRAND_NAVY);
 
-        JLabel lblQueueNote = new JLabel("<html><div style='color:#475569; font-size:11px;'>"
-                + "Masterlist of vans lined up on this route. Only <b>#1</b> boards passengers until full; <b>#2+</b> board next once #1 departs.</div></html>");
+        JLabel lblQueueNote = new JLabel("<html><div style='color:#475569; font-size:12px;'>"
+                + "Queue #1 boards passengers until full; #2+ board automatically after #1 departs.</div></html>");
 
         JPanel rqHead = new JPanel();
         rqHead.setLayout(new BoxLayout(rqHead, BoxLayout.Y_AXIS));
@@ -2177,7 +3269,7 @@ public class VanGoKiosk extends JFrame {
         rqHead.add(Box.createRigidArea(new Dimension(0, 4)));
         rqHead.add(lblQueueNote);
 
-        String[] rqCols = {"Queue #", "Queue Date", "Van Model", "Plate No.", "Driver Name", "Load", "Status"};
+        String[] rqCols = {"Queue #", "Queue Date", "Van Model", "Plate No.", "Driver", "Load", "Status"};
         modelDriverRouteQueue = new DefaultTableModel(rqCols, 0) {
             @Override
             public boolean isCellEditable(int r, int c) {
@@ -2185,9 +3277,7 @@ public class VanGoKiosk extends JFrame {
             }
         };
         JTable rqTable = createClarityTable(modelDriverRouteQueue);
-        rqTable.setRowHeight(38);
-        JScrollPane rqScroll = new JScrollPane(rqTable);
-        rqScroll.setBorder(new LineBorder(BORDER_NEUTRAL, 1, true));
+        JScrollPane rqScroll = VanGoModernUI.wrapTable(rqTable);
 
         routeQueueCard.add(rqHead, BorderLayout.NORTH);
         routeQueueCard.add(rqScroll, BorderLayout.CENTER);
@@ -2200,10 +3290,11 @@ public class VanGoKiosk extends JFrame {
 
         JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         footer.setOpaque(false);
-        ClarityButton btnLogout = new ClarityButton("← Switch Driver / Logout", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 13);
-        btnLogout.setPreferredSize(new Dimension(210, 40));
+        ClarityButton btnLogout = new ClarityButton("← Switch Driver / Back", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 13);
+        btnLogout.setPreferredSize(new Dimension(200, 40));
         btnLogout.addActionListener(e -> {
             renderScheduleCards();
+            refreshWelcomeMetrics();
             cardLayout.show(mainContainer, "STAFF_GATEWAY");
         });
         footer.add(btnLogout);
@@ -2224,7 +3315,7 @@ public class VanGoKiosk extends JFrame {
         }
 
         if (lblRouteQueueHeader != null) {
-            lblRouteQueueHeader.setText("Route Queue Masterlist — " + dest + " (FCFS Order)");
+            lblRouteQueueHeader.setText("Route Queue — " + dest);
         }
 
         modelDriverRouteQueue.setRowCount(0);
@@ -2243,8 +3334,8 @@ public class VanGoKiosk extends JFrame {
                 }
             }
             String statusText = (pos == 1)
-                    ? (isFull ? "FULL · READY TO DEPART" : "#1 BOARDING NOW")
-                    : ("STANDBY (#" + pos + " IN LINE)");
+                    ? (isFull ? "FULL · READY" : "#1 BOARDING")
+                    : ("STANDBY (#" + pos + ")");
 
             modelDriverRouteQueue.addRow(new Object[]{
                 "#" + pos,
@@ -2259,7 +3350,7 @@ public class VanGoKiosk extends JFrame {
         }
 
         if (q.isEmpty()) {
-            modelDriverRouteQueue.addRow(new Object[]{"-", "-", "No vans queued for " + dest + " yet", "-", "-", "-", "OPEN — BE #1"});
+            modelDriverRouteQueue.addRow(new Object[]{"-", "-", "No vans queued yet", "-", "-", "-", "OPEN"});
         }
     }
 
@@ -2269,7 +3360,7 @@ public class VanGoKiosk extends JFrame {
         }
         Van assignedVan = getVanForDriver(loggedInDriver);
         if (assignedVan == null) {
-            JOptionPane.showMessageDialog(this, "No vehicle is assigned to your driver profile.", "NO VEHICLE ASSIGNED", JOptionPane.WARNING_MESSAGE);
+            VanGoModernUI.warn(this, "No Vehicle Assigned", "No van is currently linked to your driver profile. Ask Admin to assign a van in Fleet.");
             return;
         }
 
@@ -2299,33 +3390,31 @@ public class VanGoKiosk extends JFrame {
 
         if (existing == null) {
             String newId = String.format("SCH%03d", schedules.size() + 1);
-            double fare = estimateFareForDestination(dest);
+            double fare = getFareForStop(dest);
             Schedule newTrip = new Schedule(newId, dest, FILL_AND_DEPART_MODE, fare, assignedVan);
             schedules.add(newTrip);
 
             String boardingNote = (pos == 1)
-                    ? "You are #1 in line — your van is NOW BOARDING passengers and departs once full!"
-                    : "You are #" + pos + " in line — your van will open for boarding as soon as the van(s) ahead fill up and depart.";
+                    ? "You are #1 in line — your van is now boarding passengers."
+                    : "You are #" + pos + " in line — boarding starts automatically once vans ahead depart.";
 
-            JOptionPane.showMessageDialog(this,
-                    "LISTED IN " + dest.toUpperCase() + " QUEUE (FCFS)\n\n"
-                    + "Queue Number: #" + pos + " of " + totalInQueue + "\n"
+            VanGoModernUI.info(this,
+                    "Added to " + dest + " Queue",
+                    "Queue Position: #" + pos + " of " + totalInQueue + "\n"
                     + "Queue Date: " + getQueueDate(dest, assignedVan) + "\n"
-                    + "Dispatch Rule: " + FILL_AND_DEPART_MODE + "\n"
                     + "Trip ID: " + newId + "\n\n"
-                    + boardingNote,
-                    "ADDED TO ROUTE QUEUE", JOptionPane.INFORMATION_MESSAGE);
+                    + boardingNote);
         } else {
-            JOptionPane.showMessageDialog(this,
-                    "ALREADY LISTED IN " + dest.toUpperCase() + " QUEUE\n\n"
-                    + "Your Queue Number: #" + pos + " of " + totalInQueue + "\n"
-                    + "Queue Date: " + getQueueDate(dest, assignedVan) + "\n"
-                    + "Trip ID: " + existing.getId(),
-                    "QUEUE POSITION CONFIRMED", JOptionPane.INFORMATION_MESSAGE);
+            VanGoModernUI.info(this,
+                    "Already in Queue",
+                    "You are already lined up on the " + dest + " route.\n"
+                    + "Queue Position: #" + pos + " of " + totalInQueue + "\n"
+                    + "Trip ID: " + existing.getId());
         }
 
         refreshAdminTables();
         renderScheduleCards();
+        refreshWelcomeMetrics();
         renderDriverDashboard();
     }
 
@@ -2391,18 +3480,6 @@ public class VanGoKiosk extends JFrame {
         return null;
     }
 
-    private void openDriverPortalLogin() {
-        cbActiveDriverLogin = new JComboBox<>(drivers.toArray(new Driver[0]));
-        int result = JOptionPane.showConfirmDialog(this, cbActiveDriverLogin, "DRIVER LOGIN", JOptionPane.OK_CANCEL_OPTION);
-        if (result == JOptionPane.OK_OPTION) {
-            loggedInDriver = (Driver) cbActiveDriverLogin.getSelectedItem();
-            if (loggedInDriver != null) {
-                renderDriverDashboard();
-                cardLayout.show(mainContainer, "DRIVER_DASHBOARD");
-            }
-        }
-    }
-
     private void renderDriverDashboard() {
         if (loggedInDriver == null) {
             return;
@@ -2410,23 +3487,28 @@ public class VanGoKiosk extends JFrame {
         Van assignedVan = getVanForDriver(loggedInDriver);
 
         if (assignedVan != null) {
-            lblDriverVanName.setText("Assigned Vehicle: " + assignedVan.getModel());
-            lblDriverPlate.setText("Plate Number: " + assignedVan.getPlateNumber() + "  |  License: " + loggedInDriver.getLicenseNo());
+            lblDriverVanName.setText(loggedInDriver.getName() + " — " + assignedVan.getModel());
+            lblDriverPlate.setText("Plate: " + assignedVan.getPlateNumber() + "  |  License: " + loggedInDriver.getLicenseNo());
 
             List<String> activeQueues = new ArrayList<>();
             for (Map.Entry<String, Deque<Van>> entry : driverQueue.getAllQueues().entrySet()) {
                 int pos = driverQueue.positionOf(entry.getKey(), assignedVan);
                 if (pos > 0) {
-                    activeQueues.add(entry.getKey() + " (Queue #" + pos + " of " + entry.getValue().size() + ")");
+                    activeQueues.add(entry.getKey() + " (#" + pos + " of " + entry.getValue().size() + ")");
                 }
             }
             if (activeQueues.isEmpty()) {
-                lblDriverQueueStatus.setText("Queue Status: Not lined up in any route queue yet");
+                lblDriverQueueStatus.setText("Status: Not lined up yet — pick a destination on the right to join");
                 lblDriverQueueStatus.setForeground(SEMANTIC_AMBER);
             } else {
-                lblDriverQueueStatus.setText("My Queue Lineup: " + String.join("  •  ", activeQueues));
+                lblDriverQueueStatus.setText("Active Queue: " + String.join("  •  ", activeQueues));
                 lblDriverQueueStatus.setForeground(SEMANTIC_GO);
             }
+        } else {
+            lblDriverVanName.setText(loggedInDriver.getName() + " — No Van Assigned Yet");
+            lblDriverPlate.setText("License: " + loggedInDriver.getLicenseNo() + "  |  Contact: " + loggedInDriver.getPhone());
+            lblDriverQueueStatus.setText("Status: Ask Admin to assign a vehicle in the Fleet tab");
+            lblDriverQueueStatus.setForeground(SEMANTIC_AMBER);
         }
 
         driverTripsContainer.removeAll();
@@ -2441,34 +3523,29 @@ public class VanGoKiosk extends JFrame {
                 int cap = s.getCapacity();
                 int minEarlySeats = (int) Math.ceil(cap * MIN_EARLY_LOAD_RATIO);
 
-                JPanel card = new JPanel(new BorderLayout(15, 10)) {
-                    @Override
-                    public Dimension getMaximumSize() {
-                        Dimension pref = getPreferredSize();
-                        return new Dimension(Integer.MAX_VALUE, pref.height);
-                    }
-                };
+                JPanel card = VanGoModernUI.createRoundedCard(
+                        16, 18,
+                        CARD_SURFACE,
+                        isLeader && !s.isDispatched() ? BRAND_ORANGE : BORDER_NEUTRAL,
+                        isLeader && !s.isDispatched() ? 2 : 1
+                );
+                card.setLayout(new BorderLayout(15, 10));
                 card.setAlignmentX(Component.LEFT_ALIGNMENT);
-                card.setBackground(CARD_SURFACE);
-                card.setBorder(BorderFactory.createCompoundBorder(
-                        new LineBorder(isLeader && !s.isDispatched() ? BRAND_ORANGE : BORDER_NEUTRAL, isLeader && !s.isDispatched() ? 2 : 1, true),
-                        new EmptyBorder(14, 16, 14, 16)
-                ));
 
                 JPanel topRow = new JPanel(new BorderLayout(0, 8));
                 topRow.setOpaque(false);
 
                 String posBadge = (qPos > 0) ? ("  |  Queue #" + qPos) : "";
                 String stateBadge = s.isDispatched() ? "  [DISPATCHED]"
-                        : (s.isFull() ? "  [FULL · READY TO DISPATCH]"
-                        : (isLeader ? "  [#1 BOARDING NOW]" : "  [STANDBY — WAITING FOR #" + (qPos - 1) + "]"));
+                        : (s.isFull() ? "  [FULL · READY]"
+                        : (isLeader ? "  [#1 BOARDING]" : "  [STANDBY]"));
 
-                JLabel lblTripId = new JLabel("TRIP #" + s.getId() + "  →  " + s.getDestination() + posBadge + stateBadge);
+                JLabel lblTripId = new JLabel(s.getDestination() + " (" + s.getId() + ")" + posBadge + stateBadge);
                 lblTripId.setFont(VanGoTheme.font(14, Font.BOLD));
                 lblTripId.setForeground(s.isDispatched() ? TEXT_MUTED : BRAND_NAVY);
 
-                JLabel lblLoadInfo = new JLabel("Queue Date: " + getQueueDate(s.getDestination(), assignedVan)
-                        + "  |  Passengers: " + booked + " / " + cap + " (Min early depart: " + minEarlySeats + ")");
+                JLabel lblLoadInfo = new JLabel("Date: " + getQueueDate(s.getDestination(), assignedVan)
+                        + "  |  Seats Filled: " + booked + " / " + cap + " (Min early depart: " + minEarlySeats + ")");
                 lblLoadInfo.setFont(VanGoTheme.font(12, Font.PLAIN));
                 lblLoadInfo.setForeground(TEXT_MUTED);
 
@@ -2480,8 +3557,8 @@ public class VanGoKiosk extends JFrame {
 
                 List<String> routeOptions = RouteCorridor.getRouteOptionsForDriver(s.getDestination());
                 JComboBox<String> cbRoads = new JComboBox<>(routeOptions.toArray(new String[0]));
+                VanGoModernUI.styleComboBox(cbRoads);
                 cbRoads.setSelectedItem(routeOptions.get(0));
-                cbRoads.setFont(VanGoTheme.font(11, Font.PLAIN));
                 cbRoads.setEnabled(!s.isDispatched());
 
                 JLabel lblSaved = new JLabel("Corridor: " + RouteCorridor.breadcrumb(s.getChosenRoute()));
@@ -2510,15 +3587,15 @@ public class VanGoKiosk extends JFrame {
                     renderScheduleCards();
                 });
 
-                ClarityButton btnViewQueue = new ClarityButton("Masterlist", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 11);
-                btnViewQueue.setPreferredSize(new Dimension(100, 30));
+                ClarityButton btnViewQueue = new ClarityButton("Queue", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 11);
+                btnViewQueue.setPreferredSize(new Dimension(78, 34));
                 btnViewQueue.addActionListener(e -> {
                     cbDriverQueueDest.setSelectedItem(s.getDestination());
                     refreshDriverRouteQueueTable();
                 });
 
                 ClarityButton btnPreview = new ClarityButton("Map", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 11);
-                btnPreview.setPreferredSize(new Dimension(65, 30));
+                btnPreview.setPreferredSize(new Dimension(64, 34));
                 btnPreview.addActionListener(e -> {
                     activeMapDestination = s.getDestination();
                     if (lblBreadcrumb != null) {
@@ -2529,27 +3606,24 @@ public class VanGoKiosk extends JFrame {
                 });
 
                 ClarityButton btnEarlyDepart = new ClarityButton(
-                        s.isDispatched() ? "Dispatched" : (s.getDriverDepartureRequested() ? "Request Sent" : "Request Early Depart"),
+                        s.isDispatched() ? "Dispatched" : (s.getDriverDepartureRequested() ? "Requested" : "Early Depart"),
                         SEMANTIC_AMBER, Color.WHITE, SEMANTIC_AMBER, 11);
-                btnEarlyDepart.setPreferredSize(new Dimension(155, 30));
+                btnEarlyDepart.setPreferredSize(new Dimension(115, 34));
                 btnEarlyDepart.setEnabled(!s.isDispatched() && !s.getDriverDepartureRequested() && isLeader);
                 btnEarlyDepart.addActionListener(e -> {
-                    int vansInRoute = driverQueue.size(s.getDestination());
                     if (s.getBookedCount() < minEarlySeats) {
-                        JOptionPane.showMessageDialog(this,
-                                "CANNOT REQUEST EARLY DEPARTURE — INSUFFICIENT PASSENGERS\n\n"
-                                + "Current Load: " + s.getBookedCount() + " / " + cap + " passengers.\n"
-                                + "Minimum required to proceed on " + s.getDestination() + ": " + minEarlySeats + " passengers (70% load).\n"
-                                + "Queued vans on route: " + vansInRoute + ". Continue boarding until load threshold or full capacity is reached.",
-                                "INSUFFICIENT PASSENGERS", JOptionPane.WARNING_MESSAGE);
+                        VanGoModernUI.warn(this,
+                                "Minimum Load Not Reached",
+                                "Current Load: " + s.getBookedCount() + " / " + cap + " passengers.\n"
+                                + "At least " + minEarlySeats + " passengers (70% load) are required before requesting early departure.");
                         return;
                     }
                     s.setDriverDepartureRequested(true);
                     refreshAdminTables();
                     renderDriverDashboard();
-                    JOptionPane.showMessageDialog(this,
-                            "Early departure request sent to Admin (" + s.getBookedCount() + "/" + cap + " passengers onboard).\nAwaiting dispatch approval.",
-                            "EARLY DEPARTURE REQUESTED", JOptionPane.INFORMATION_MESSAGE);
+                    VanGoModernUI.info(this,
+                            "Early Departure Requested",
+                            "Request sent to Admin (" + s.getBookedCount() + "/" + cap + " passengers onboard).");
                 });
 
                 routePanel.add(lblRoad);
@@ -2570,6 +3644,8 @@ public class VanGoKiosk extends JFrame {
 
                 card.add(topRow, BorderLayout.NORTH);
                 card.add(lblSaved, BorderLayout.SOUTH);
+                card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
+
                 driverTripsContainer.add(card);
                 driverTripsContainer.add(Box.createRigidArea(new Dimension(0, 10)));
             }
@@ -2578,7 +3654,7 @@ public class VanGoKiosk extends JFrame {
         if (tripCount == 0) {
             JPanel emptyCard = createClarityCard();
             emptyCard.setLayout(new BorderLayout());
-            JLabel lblEmpty = new JLabel("You are not lined up on any route yet. Pick a route above and click '+ List Van into Route Queue (Fill-and-Depart)'.");
+            JLabel lblEmpty = new JLabel("No active trips yet. Pick a destination at the top right and click '+ Join Route Queue'.");
             lblEmpty.setFont(VanGoTheme.body());
             lblEmpty.setForeground(TEXT_MUTED);
             emptyCard.add(lblEmpty, BorderLayout.CENTER);
@@ -2593,27 +3669,35 @@ public class VanGoKiosk extends JFrame {
     private List<String> promptCustomWaypoints(String destination, List<String> currentRoute) {
         List<String> canonical = RouteCorridor.getCanonicalRoute(destination);
         if (canonical.size() <= 2) {
-            JOptionPane.showMessageDialog(this,
-                    "This route is a direct corridor (" + RouteCorridor.breadcrumb(canonical) + ") with no intermediate stops to customize.",
-                    "DIRECT ROUTE", JOptionPane.INFORMATION_MESSAGE);
+            VanGoModernUI.info(this,
+                    "Direct Route",
+                    "This route is a direct corridor (" + RouteCorridor.breadcrumb(canonical) + ") with no intermediate stops.");
             return canonical;
         }
 
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.add(new JLabel("Select intermediate stops between Ormoc City and " + destination + ":"));
-        panel.add(Box.createRigidArea(new Dimension(0, 8)));
+        JLabel intro = new JLabel("Select intermediate stops between Ormoc City and " + destination + ":");
+        intro.setFont(VanGoTheme.font(13, Font.PLAIN));
+        intro.setForeground(TEXT_MUTED);
+        panel.add(intro);
+        panel.add(Box.createRigidArea(new Dimension(0, 10)));
 
         List<JCheckBox> boxes = new ArrayList<>();
         for (int i = 1; i < canonical.size() - 1; i++) {
             String stop = canonical.get(i);
             JCheckBox cb = new JCheckBox(stop, currentRoute.contains(stop));
+            cb.setOpaque(false);
+            cb.setFont(VanGoTheme.font(13, Font.BOLD));
+            cb.setForeground(BRAND_NAVY);
             boxes.add(cb);
             panel.add(cb);
+            panel.add(Box.createRigidArea(new Dimension(0, 4)));
         }
 
-        int res = JOptionPane.showConfirmDialog(this, panel, "CUSTOMIZE ROUTE STOPS", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-        if (res != JOptionPane.OK_OPTION) {
+        JScrollPane panelScroll = wrapFormInScroll(panel, 440, 260);
+        boolean ok = VanGoModernUI.promptCustomPanel(this, "Customize Route Stops", "ROUTE", panelScroll, "Apply Route");
+        if (!ok) {
             return null;
         }
 
@@ -2635,8 +3719,7 @@ public class VanGoKiosk extends JFrame {
                 return false;
             }
         };
-        table.setRowHeight(38);
-        table.setFont(VanGoTheme.body());
+        VanGoModernUI.styleTable(table);
         return table;
     }
 
@@ -2661,8 +3744,19 @@ public class VanGoKiosk extends JFrame {
                     s.getId(), s.getDestination(),
                     qPos > 0 ? ("#" + qPos) : "Dispatched",
                     getQueueDate(s.getDestination(), s.getVan()),
-                    s.getDepartureTime(), String.format("%.2f", s.getFare()),
+                    s.getDepartureTime(), "₱" + String.format("%.2f", getFareForStop(s.getDestination())),
                     s.getVan().getModel() + " [" + s.getVan().getPlateNumber() + "]", s.getVan().getDriver().getName()
+                });
+            }
+        }
+
+        if (modelStopFares != null) {
+            modelStopFares.setRowCount(0);
+            for (Map.Entry<String, Double> entry : stopFares.entrySet()) {
+                modelStopFares.addRow(new Object[]{
+                    "Ormoc City",
+                    entry.getKey(),
+                    "₱" + String.format("%.2f", entry.getValue())
                 });
             }
         }
@@ -2769,6 +3863,370 @@ public class VanGoKiosk extends JFrame {
         }
 
         refreshKpiCards();
+        refreshWelcomeMetrics();
+    }
+
+    // ==================== DOMAIN MODEL CLASSES ====================
+
+    public static class Driver {
+        private final String id;
+        private String name;
+        private String licenseNo;
+        private String phone;
+
+        public Driver(String id, String name, String licenseNo, String phone) {
+            this.id = id;
+            this.name = name;
+            this.licenseNo = licenseNo;
+            this.phone = phone;
+        }
+
+        public String getId() {
+            return id;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            this.name = name;
+        }
+
+        public String getLicenseNo() {
+            return licenseNo;
+        }
+
+        public void setLicenseNo(String licenseNo) {
+            this.licenseNo = licenseNo;
+        }
+
+        public String getPhone() {
+            return phone;
+        }
+
+        public void setPhone(String phone) {
+            this.phone = phone;
+        }
+
+        @Override
+        public String toString() {
+            return name + " (" + id + ")";
+        }
+    }
+
+    public static class Van {
+        private final String id;
+        private String model;
+        private String plateNumber;
+        private int capacity;
+        private Driver driver;
+        private String layoutImagePath;
+        private int tripsCompleted;
+
+        public Van(String id, String model, String plateNumber, int capacity, Driver driver, String layoutImagePath) {
+            this.id = id;
+            this.model = model;
+            this.plateNumber = plateNumber;
+            this.capacity = capacity;
+            this.driver = driver;
+            this.layoutImagePath = layoutImagePath;
+            this.tripsCompleted = 0;
+        }
+
+        public String getId() {
+            return id;
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public String getPlateNumber() {
+            return plateNumber;
+        }
+
+        public void setPlateNumber(String plateNumber) {
+            this.plateNumber = plateNumber;
+        }
+
+        public int getCapacity() {
+            return capacity;
+        }
+
+        public void setCapacity(int capacity) {
+            this.capacity = capacity;
+        }
+
+        public Driver getDriver() {
+            return driver;
+        }
+
+        public void setDriver(Driver driver) {
+            this.driver = driver;
+        }
+
+        public String getLayoutImagePath() {
+            return layoutImagePath;
+        }
+
+        public void setLayoutImagePath(String layoutImagePath) {
+            this.layoutImagePath = layoutImagePath;
+        }
+
+        public int getTripsCompleted() {
+            return tripsCompleted;
+        }
+
+        public void incrementTripsCompleted() {
+            this.tripsCompleted++;
+        }
+    }
+
+    public static class Schedule {
+        public enum DispatchState {
+            SCHEDULED, PENDING_APPROVAL, DISPATCHED
+        }
+
+        private final String id;
+        private final String destination;
+        private final String departureTime;
+        private double fare;
+        private final Van van;
+        private final Set<Integer> bookedSeats = new HashSet<>();
+        private List<String> chosenRoute;
+        private boolean dispatched = false;
+        private boolean driverDepartureRequested = false;
+        private DispatchState state = DispatchState.SCHEDULED;
+        private String rejectionReason = "";
+        private String dispatchedAt = "";
+
+        public Schedule(String id, String destination, String departureTime, double fare, Van van) {
+            this.id = id;
+            this.destination = destination;
+            this.departureTime = departureTime;
+            this.fare = fare;
+            this.van = van;
+            this.chosenRoute = RouteCorridor.getCanonicalRoute(destination);
+        }
+
+        public String getId() {
+            return id;
+        }
+
+        public String getDestination() {
+            return destination;
+        }
+
+        public String getDepartureTime() {
+            return departureTime;
+        }
+
+        public double getFare() {
+            return fare;
+        }
+
+        public void setFare(double fare) {
+            this.fare = fare;
+        }
+
+        public Van getVan() {
+            return van;
+        }
+
+        public int getCapacity() {
+            return van.getCapacity();
+        }
+
+        public int getBookedCount() {
+            return bookedSeats.size();
+        }
+
+        public boolean isFull() {
+            return bookedSeats.size() >= van.getCapacity();
+        }
+
+        public boolean isSeatBooked(int seatNum) {
+            return bookedSeats.contains(seatNum);
+        }
+
+        public void bookSeat(int seatNum) {
+            bookedSeats.add(seatNum);
+        }
+
+        public List<String> getChosenRoute() {
+            return chosenRoute;
+        }
+
+        public void setChosenRoute(List<String> chosenRoute) {
+            this.chosenRoute = chosenRoute;
+        }
+
+        public boolean isDispatched() {
+            return dispatched;
+        }
+
+        public void setDispatched(boolean dispatched) {
+            this.dispatched = dispatched;
+            if (dispatched) {
+                this.state = DispatchState.DISPATCHED;
+            }
+        }
+
+        public boolean getDriverDepartureRequested() {
+            return driverDepartureRequested;
+        }
+
+        public void setDriverDepartureRequested(boolean req) {
+            this.driverDepartureRequested = req;
+            if (req && !dispatched) {
+                this.state = DispatchState.PENDING_APPROVAL;
+            }
+        }
+
+        public DispatchState getState() {
+            return state;
+        }
+
+        public void setState(DispatchState state) {
+            this.state = state;
+        }
+
+        public String getRejectionReason() {
+            return rejectionReason;
+        }
+
+        public void setRejectionReason(String rejectionReason) {
+            this.rejectionReason = rejectionReason;
+        }
+
+        public String getDispatchedAt() {
+            return dispatchedAt;
+        }
+
+        public void setDispatchedAt(String dispatchedAt) {
+            this.dispatchedAt = dispatchedAt;
+        }
+    }
+
+    public static class Booking {
+        private final String referenceNo;
+        private final Schedule schedule;
+        private final List<Integer> selectedSeats;
+        private final String passengerName;
+        private final String passengerContact;
+        private final double totalAmount;
+        private String status = "UNPAID — COUNTER PAYMENT REQUIRED";
+
+        public Booking(String referenceNo, Schedule schedule, List<Integer> selectedSeats,
+                       String passengerName, String passengerContact, double totalAmount) {
+            this.referenceNo = referenceNo;
+            this.schedule = schedule;
+            this.selectedSeats = selectedSeats;
+            this.passengerName = passengerName;
+            this.passengerContact = passengerContact;
+            this.totalAmount = totalAmount;
+        }
+
+        public String getReferenceNo() {
+            return referenceNo;
+        }
+
+        public Schedule getSchedule() {
+            return schedule;
+        }
+
+        public List<Integer> getSelectedSeats() {
+            return selectedSeats;
+        }
+
+        public String getPassengerName() {
+            return passengerName;
+        }
+
+        public String getPassengerContact() {
+            return passengerContact;
+        }
+
+        public double getTotalAmount() {
+            return totalAmount;
+        }
+
+        public String getStatus() {
+            return status;
+        }
+
+        public void setStatus(String status) {
+            this.status = status;
+        }
+    }
+
+    public static class DriverQueue {
+        private final Map<String, Deque<Van>> queues = new LinkedHashMap<>();
+
+        public void enqueueIfAbsent(String destination, Van van) {
+            if (destination == null || van == null) {
+                return;
+            }
+            Deque<Van> q = queues.computeIfAbsent(destination, k -> new ArrayDeque<>());
+            for (Van existing : q) {
+                if (existing.getId().equals(van.getId())) {
+                    return;
+                }
+            }
+            q.addLast(van);
+        }
+
+        public Van peek(String destination) {
+            Deque<Van> q = queues.get(destination);
+            return (q == null || q.isEmpty()) ? null : q.peekFirst();
+        }
+
+        public Van dequeue(String destination) {
+            Deque<Van> q = queues.get(destination);
+            return (q == null || q.isEmpty()) ? null : q.pollFirst();
+        }
+
+        public void removeVan(String destination, Van van) {
+            Deque<Van> q = queues.get(destination);
+            if (q == null || van == null) {
+                return;
+            }
+            q.removeIf(v -> v.getId().equals(van.getId()));
+        }
+
+        public int positionOf(String destination, Van van) {
+            Deque<Van> q = queues.get(destination);
+            if (q == null || van == null) {
+                return -1;
+            }
+            int idx = 1;
+            for (Van v : q) {
+                if (v.getId().equals(van.getId())) {
+                    return idx;
+                }
+                idx++;
+            }
+            return -1;
+        }
+
+        public int size(String destination) {
+            Deque<Van> q = queues.get(destination);
+            return (q == null) ? 0 : q.size();
+        }
+
+        public List<Van> getQueue(String destination) {
+            Deque<Van> q = queues.get(destination);
+            return (q == null) ? Collections.emptyList() : new ArrayList<>(q);
+        }
+
+        public Map<String, Deque<Van>> getAllQueues() {
+            return queues;
+        }
     }
 
     public static void main(String[] args) {
