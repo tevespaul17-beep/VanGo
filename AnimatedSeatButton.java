@@ -5,130 +5,227 @@ import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
 import javax.swing.*;
 
-public class AnimatedSeatButton extends JComponent {
+public class AnimatedSeatButton extends JButton {
+
     private final int seatNumber;
     private final boolean isJumpSeat;
-    private final boolean isOccupied;
-    private boolean isSelected;
+    private final boolean isFrontSeat;
+    private final boolean isBooked;
+    private boolean isSelected = false;
+    private boolean isHovered = false;
+    private float hoverScale = 0.0f;
+    private Timer animTimer;
 
-    private float currentScale = 1.0f;
-    private float targetScale = 1.0f;
-    private float selectionProgress = 0.0f;
-    private float targetSelectionProgress = 0.0f;
+    public AnimatedSeatButton(int seatNumber, boolean isJumpSeat, boolean isBooked, Runnable onToggle) {
+        this(seatNumber, isJumpSeat, false, isBooked, onToggle);
+    }
 
-    private final Timer animTimer;
-    private final Runnable onClickAction;
-
-    public AnimatedSeatButton(int seatNumber, boolean isJumpSeat, boolean isOccupied, Runnable onClickAction) {
+    public AnimatedSeatButton(int seatNumber, boolean isJumpSeat, boolean isFrontSeat, boolean isBooked, Runnable onToggle) {
         this.seatNumber = seatNumber;
         this.isJumpSeat = isJumpSeat;
-        this.isOccupied = isOccupied;
-        this.onClickAction = onClickAction;
-        setOpaque(false);
-        setCursor(isOccupied ? Cursor.getDefaultCursor() : Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        this.isFrontSeat = isFrontSeat;
+        this.isBooked = isBooked;
 
-        animTimer = new Timer(16, e -> updateAnimation());
-        animTimer.start();
+        setText(String.valueOf(seatNumber));
+        setFont(VanGoTheme.font(15, Font.BOLD));
+        setFocusPainted(false);
+        setBorderPainted(false);
+        setContentAreaFilled(false);
+        setOpaque(false);
+        setCursor(Cursor.getPredefinedCursor(isBooked ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
+
+        if (isBooked) {
+            setEnabled(false);
+        }
+
+        animTimer = new Timer(16, e -> {
+            float target = isHovered ? 1.0f : 0.0f;
+            float diff = target - hoverScale;
+            if (Math.abs(diff) < 0.05f) {
+                hoverScale = target;
+                animTimer.stop();
+            } else {
+                hoverScale += diff * 0.35f;
+            }
+            repaint();
+        });
 
         addMouseListener(new MouseAdapter() {
-            @Override public void mouseEntered(MouseEvent e) { if (!isOccupied) targetScale = 1.06f; }
-            @Override public void mouseExited(MouseEvent e)  { if (!isOccupied) targetScale = 1.0f; }
-            @Override public void mousePressed(MouseEvent e) { if (!isOccupied) targetScale = 0.94f; }
-            @Override public void mouseReleased(MouseEvent e) {
-                if (!isOccupied) {
-                    targetScale = 1.06f;
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                if (!isBooked) {
+                    isHovered = true;
+                    animTimer.start();
+                }
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                isHovered = false;
+                animTimer.start();
+            }
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (!isBooked) {
                     isSelected = !isSelected;
-                    targetSelectionProgress = isSelected ? 1.0f : 0.0f;
-                    if (onClickAction != null) onClickAction.run();
+                    repaint();
+                    if (onToggle != null) {
+                        onToggle.run();
+                    }
                 }
             }
         });
     }
 
-    private void updateAnimation() {
-        boolean repaint = false;
-        if (Math.abs(targetScale - currentScale) > 0.001f) {
-            currentScale += (targetScale - currentScale) * 0.25f;
-            repaint = true;
-        }
-        if (Math.abs(targetSelectionProgress - selectionProgress) > 0.001f) {
-            selectionProgress += (targetSelectionProgress - selectionProgress) * 0.25f;
-            repaint = true;
-        }
-        if (repaint) repaint();
+    public boolean isSelected() {
+        return isSelected;
     }
 
-    public boolean isSelected() { return isSelected; }
-    public int getSeatNumber() { return seatNumber; }
+    public int getSeatNumber() {
+        return seatNumber;
+    }
 
     @Override
     protected void paintComponent(Graphics g) {
-        super.paintComponent(g);
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
 
-        int w = getWidth(), h = getHeight();
-
-        g2.translate(w / 2.0, h / 2.0);
-        g2.scale(currentScale, currentScale);
-        g2.translate(-w / 2.0, -h / 2.0);
-
-        Color bgBase;
-        if (isOccupied) {
-            bgBase = VanGoTheme.DANGER;
-        } else if (isJumpSeat) {
-            bgBase = VanGoTheme.SEAT_JUMP;
-        } else {
-            bgBase = VanGoTheme.SEAT_AVAILABLE;
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 4 || h <= 4) {
+            g2.dispose();
+            return;
         }
 
-        Color bg = lerp(bgBase, VanGoTheme.ORANGE, selectionProgress);
-        Shape seatShape = createSeatShape(w, h);
-        g2.setColor(bg);
-        g2.fill(seatShape);
-        g2.setColor(VanGoTheme.NAVY_DARK);
-        g2.setStroke(new BasicStroke(2.0f));
-        g2.draw(seatShape);
+        Color fillColor;
+        Color fgColor;
+        Color borderColor = isHovered && !isBooked ? VanGoTheme.ORANGE : new Color(0x1E293B);
+        float strokeW = (isHovered && !isBooked) ? (1.8f + hoverScale * 0.8f) : 1.8f;
 
-        Color text = isOccupied || selectionProgress > 0.2f ? Color.WHITE : Color.BLACK;
-        g2.setColor(text);
-        int fontSize = Math.max(14, Math.min(32, Math.round(Math.min(w, h) * 0.44f)));
-        g2.setFont(VanGoTheme.font(fontSize, Font.BOLD));
-        String label = String.valueOf(seatNumber);
+        if (isBooked) {
+            fillColor = VanGoTheme.DANGER;
+            fgColor = Color.WHITE;
+        } else if (isSelected) {
+            fillColor = VanGoTheme.ORANGE;
+            fgColor = Color.WHITE;
+        } else if (isJumpSeat) {
+            fillColor = VanGoTheme.SEAT_JUMP;
+            fgColor = VanGoTheme.NAVY;
+        } else {
+            fillColor = VanGoTheme.SEAT_AVAILABLE;
+            fgColor = VanGoTheme.NAVY;
+        }
+
+        float pad = 1.5f;
+        float arc = Math.min(w, h) * 0.26f;
+
+        if (isFrontSeat) {
+            float top = pad;
+            float bot = h - pad;
+            float left = pad;
+            float right = w - pad;
+            float totalW = right - left;
+            float totalH = bot - top;
+            float backW = totalW * 0.38f;
+            float fArc = Math.min(totalW * 0.22f, totalH * 0.25f);
+
+            // Left backrest cushion
+            RoundRectangle2D backrest = new RoundRectangle2D.Float(left, top, backW, totalH, fArc, fArc);
+            g2.setColor(fillColor);
+            g2.fill(backrest);
+            g2.setColor(borderColor);
+            g2.setStroke(new BasicStroke(strokeW, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(backrest);
+
+            // Oval bolster on Seat 2 backrest
+            if (seatNumber == 2) {
+                float bw = Math.max(8f, backW * 0.36f);
+                float bh = Math.max(14f, totalH * 0.44f);
+                float bx = left + (backW - bw) * 0.5f;
+                float by = top + (totalH - bh) * 0.5f;
+                g2.setStroke(new BasicStroke(1.3f));
+                g2.draw(new RoundRectangle2D.Float(bx, by, bw, bh, bw, bw));
+            }
+
+            // Right seat cushion
+            float cushX = left + backW + 1f;
+            float cushW = Math.max(10f, right - cushX);
+            RoundRectangle2D cushion = new RoundRectangle2D.Float(cushX, top, cushW, totalH, fArc, fArc);
+            g2.setColor(fillColor);
+            g2.fill(cushion);
+            g2.setColor(borderColor);
+            g2.setStroke(new BasicStroke(strokeW, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(cushion);
+
+            // Seat number centered in the main seat cushion
+            g2.setColor(fgColor);
+            g2.setFont(getFont());
+            FontMetrics fm = g2.getFontMetrics();
+            String txt = getText();
+            int textX = (int) (cushX + (cushW - fm.stringWidth(txt)) / 2f);
+            int textY = (int) (top + (totalH - fm.getHeight()) / 2f + fm.getAscent());
+            g2.drawString(txt, textX, textY);
+
+            g2.dispose();
+            return;
+        }
+
+        if (isJumpSeat) {
+            Path2D jumpShape = new Path2D.Double();
+            float left = pad + 8f;
+            float right = w - pad;
+            float top = pad;
+            float bot = h - pad;
+            float midY = (top + bot) * 0.5f;
+
+            jumpShape.moveTo(left + arc * 0.5f, top);
+            jumpShape.lineTo(right - arc * 0.5f, top);
+            jumpShape.quadTo(right, top, right, top + arc * 0.5f);
+            jumpShape.lineTo(right, bot - arc * 0.5f);
+            jumpShape.quadTo(right, bot, right - arc * 0.5f, bot);
+            jumpShape.lineTo(left + arc * 0.5f, bot);
+            jumpShape.quadTo(left, bot, left, bot - arc * 0.5f);
+            jumpShape.lineTo(left, midY + (bot - top) * 0.24f);
+            jumpShape.quadTo(pad, midY + (bot - top) * 0.22f, pad, midY);
+            jumpShape.quadTo(pad, midY - (bot - top) * 0.22f, left, midY - (bot - top) * 0.24f);
+            jumpShape.lineTo(left, top + arc * 0.5f);
+            jumpShape.quadTo(left, top, left + arc * 0.5f, top);
+            jumpShape.closePath();
+
+            g2.setColor(fillColor);
+            g2.fill(jumpShape);
+
+            g2.setColor(borderColor);
+            g2.setStroke(new BasicStroke(strokeW, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(jumpShape);
+
+            float backX = left + (right - left) * 0.26f;
+            g2.setStroke(new BasicStroke(1.2f));
+            g2.drawLine((int) backX, (int) (top + 3), (int) backX, (int) (bot - 3));
+        } else {
+            RoundRectangle2D seatBox = new RoundRectangle2D.Float(pad, pad, w - pad * 2f, h - pad * 2f, arc, arc);
+            g2.setColor(fillColor);
+            g2.fill(seatBox);
+
+            g2.setColor(borderColor);
+            g2.setStroke(new BasicStroke(strokeW, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(seatBox);
+
+            float backLineX = pad + Math.max(8f, (w - pad * 2f) * 0.24f);
+            g2.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.drawLine((int) backLineX, (int) (pad + 3), (int) backLineX, (int) (h - pad - 3));
+        }
+
+        g2.setColor(fgColor);
+        g2.setFont(getFont());
         FontMetrics fm = g2.getFontMetrics();
-        int tx = (w - fm.stringWidth(label)) / 2;
-        int ty = (h + fm.getAscent() - fm.getDescent()) / 2;
-        g2.drawString(label, tx, ty);
+        String txt = getText();
+        int textX = (w - fm.stringWidth(txt)) / 2 + 3;
+        int textY = (h - fm.getHeight()) / 2 + fm.getAscent();
+        g2.drawString(txt, textX, textY);
 
         g2.dispose();
     }
-
-    private Shape createSeatShape(int width, int height) {
-        float arc = Math.min(30, Math.min(width, height) * 0.24f);
-        if (!isJumpSeat) {
-            return new RoundRectangle2D.Float(1, 1, width - 2, height - 2, arc, arc);
-        }
-
-        float leftSeatWidth = width * 0.34f;
-        Path2D.Float shape = new Path2D.Float();
-        shape.moveTo(leftSeatWidth, 1);
-        shape.quadTo(1, 1, 1, height * 0.28f);
-        shape.curveTo(-1, height * 0.40f, -1, height * 0.60f, 1, height * 0.72f);
-        shape.quadTo(1, height - 1, leftSeatWidth, height - 1);
-        shape.lineTo(width - arc, height - 1);
-        shape.quadTo(width - 1, height - 1, width - 1, height - arc);
-        shape.lineTo(width - 1, arc);
-        shape.quadTo(width - 1, 1, width - arc, 1);
-        shape.closePath();
-        return shape;
-    }
-
-    private static Color lerp(Color a, Color b, float t) {
-        return new Color(
-                (int) (a.getRed()   + (b.getRed()   - a.getRed())   * t),
-                (int) (a.getGreen() + (b.getGreen() - a.getGreen()) * t),
-                (int) (a.getBlue()  + (b.getBlue()  - a.getBlue())  * t));
-    }
-
 }

@@ -79,6 +79,7 @@ public class VanGoKiosk extends JFrame {
 
     private String activeMapDestination = "Maasin City";
     private String selectedWaypoint = "Baybay City";
+    private String generatedReferenceNumber = "";
 
     public VanGoKiosk() {
         initData();
@@ -116,10 +117,10 @@ public class VanGoKiosk extends JFrame {
         drivers.add(d3);
         drivers.add(d4);
 
-        Van v1 = new Van("VAN01", MODEL_HIACE_COMMUTER, "HA-9821", 14, d1, "");
-        Van v2 = new Van("VAN02", MODEL_HIACE_DELUXE, "HD-5512", 14, d2, "");
-        Van v3 = new Van("VAN03", MODEL_NISSAN_NV350, "NV-4410", 14, d3, "");
-        Van v4 = new Van("VAN04", MODEL_NISSAN_URVAN, "NC-1092", 15, d4, "");
+        Van v1 = new Van("VAN01", MODEL_HIACE_COMMUTER, "HA-9821", 14, d1, VanLayout.IMG_COMMUTER);
+        Van v2 = new Van("VAN02", MODEL_HIACE_DELUXE, "HD-5512", 14, d2, VanLayout.IMG_DELUXE);
+        Van v3 = new Van("VAN03", MODEL_NISSAN_NV350, "NV-4410", 14, d3, VanLayout.IMG_NV350);
+        Van v4 = new Van("VAN04", MODEL_NISSAN_URVAN, "NC-1092", 15, d4, VanLayout.IMG_CARGO);
         vans.add(v1);
         vans.add(v2);
         vans.add(v3);
@@ -910,50 +911,63 @@ public class VanGoKiosk extends JFrame {
         currentSelectedSeats.clear();
         updateSeatSummaryDisplay();
 
-        String modelName = selectedSchedule.getVan().getModel().toUpperCase();
-        vanBackgroundCanvas.setVanModel(modelName);
-
-        if (modelName.contains("DELUXE")) {
-            renderHiAceDeluxeLayout();
-        } else {
-            renderStandardVanLayout(modelName);
+        if (selectedSchedule == null || selectedSchedule.getVan() == null) {
+            vanBackgroundCanvas.revalidate();
+            vanBackgroundCanvas.repaint();
+            return;
         }
 
-        vanBackgroundCanvas.revalidate();
-        vanBackgroundCanvas.repaint();
-    }
+        Van van = selectedSchedule.getVan();
+        String modelName = van.getModel().toUpperCase();
+        vanBackgroundCanvas.setVanModel(modelName);
 
-    private void addDriverLabel(double centerX, double centerY, double width, double height) {
         JLabel lblDriver = new JLabel("DRIVER", SwingConstants.CENTER) {
             @Override
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(BRAND_NAVY);
-                g2.fillRoundRect(2, 6, getWidth() - 4, getHeight() - 8, 12, 12);
-                g2.setColor(BRAND_ORANGE);
-                g2.setStroke(new BasicStroke(1.8f));
-                g2.drawRoundRect(2, 6, getWidth() - 4, getHeight() - 8, 12, 12);
+                g2.setColor(new Color(0x93C5FD));
+                g2.fillRoundRect(1, 1, getWidth() - 2, getHeight() - 2, 14, 14);
+                g2.setColor(VanGoTheme.NAVY);
+                g2.setStroke(new BasicStroke(2.0f));
+                g2.drawRoundRect(1, 1, getWidth() - 2, getHeight() - 2, 14, 14);
                 g2.dispose();
                 super.paintComponent(g);
             }
         };
         lblDriver.setOpaque(false);
-        lblDriver.setForeground(new Color(254, 240, 138));
-        lblDriver.setFont(VanGoTheme.font(9, Font.BOLD));
-        setImageRelativeBounds(lblDriver, centerX, centerY, width, height);
+        lblDriver.setForeground(VanGoTheme.NAVY);
+        lblDriver.setFont(VanGoTheme.font(10, Font.BOLD));
+        vanBackgroundCanvas.setChildRelativeBounds(lblDriver, 0.816, 0.285, 0.082, 0.195);
         vanBackgroundCanvas.add(lblDriver);
+
+        for (VanBackgroundPanel.SeatSlot slot :
+                VanBackgroundPanel.getSeatSlotsForModel(modelName, van.getCapacity())) {
+            addAnimatedSeatToCanvas(
+                    slot.seatNumber,
+                    slot.cx,
+                    slot.cy,
+                    slot.w,
+                    slot.h,
+                    slot.isJump,
+                    slot.isFrontSeat
+            );
+        }
+
+        vanBackgroundCanvas.repositionChildren();
+        vanBackgroundCanvas.revalidate();
+        vanBackgroundCanvas.repaint();
     }
 
-    private void addAnimatedSeatToCanvas(int seatNum, double centerX, double centerY,
-            double width, double height, boolean isJump) {
-        if (seatNum > selectedSchedule.getVan().getCapacity()) {
+   private void addAnimatedSeatToCanvas(int seatNum, double centerX, double centerY,
+                                         double width, double height, boolean isJump, boolean isFrontSeat) {
+        if (seatNum < 1 || seatNum > selectedSchedule.getVan().getCapacity()) {
             return;
         }
 
         boolean isOccupied = selectedSchedule.isSeatBooked(seatNum);
 
-        AnimatedSeatButton seatBtn = new AnimatedSeatButton(seatNum, isJump, isOccupied, () -> {
+        AnimatedSeatButton seatBtn = new AnimatedSeatButton(seatNum, isJump, isFrontSeat, isOccupied, () -> {
             if (currentSelectedSeats.contains(seatNum)) {
                 currentSelectedSeats.remove(Integer.valueOf(seatNum));
             } else {
@@ -962,123 +976,8 @@ public class VanGoKiosk extends JFrame {
             updateSeatSummaryDisplay();
         });
 
-        setImageRelativeBounds(seatBtn, centerX, centerY, width, height);
+        vanBackgroundCanvas.setChildRelativeBounds(seatBtn, centerX, centerY, width, height);
         vanBackgroundCanvas.add(seatBtn);
-    }
-
-    private void setImageRelativeBounds(JComponent component, double centerX, double centerY,
-            double width, double height) {
-        java.awt.geom.Rectangle2D bounds = vanBackgroundCanvas.getImageBounds();
-        int componentWidth = (int) Math.round(bounds.getWidth() * width);
-        int componentHeight = (int) Math.round(bounds.getHeight() * height);
-        int x = (int) Math.round(bounds.getX() + bounds.getWidth() * centerX - componentWidth / 2.0);
-        int y = (int) Math.round(bounds.getY() + bounds.getHeight() * centerY - componentHeight / 2.0);
-        component.setBounds(x, y, componentWidth, componentHeight);
-    }
-
-    private void renderStandardVanLayout(String modelName) {
-        addDriverLabel(0.728, 0.269, 0.052, 0.105);
-
-        double[][] seats;
-        if (modelName.contains("NV350")) {
-            seats = new double[][]{
-                {0.294, 0.224}, {0.294, 0.424}, {0.294, 0.644},
-                {0.444, 0.224}, {0.444, 0.424}, {0.444, 0.644},
-                {0.594, 0.224}, {0.594, 0.424}, {0.594, 0.644},
-                {0.802, 0.269}, {0.728, 0.507}, {0.802, 0.507},
-                {0.728, 0.744}, {0.802, 0.744}
-            };
-        } else if (modelName.contains("URVAN")) {
-            seats = new double[][]{
-                {0.294, 0.224}, {0.294, 0.424}, {0.294, 0.644},
-                {0.444, 0.224}, {0.444, 0.424}, {0.444, 0.644},
-                {0.594, 0.224}, {0.594, 0.424}, {0.594, 0.644},
-                {0.802, 0.269}, {0.728, 0.507}, {0.802, 0.507},
-                {0.728, 0.744}, {0.802, 0.744},
-                {0.144, 0.25}
-            };
-        } else {
-            seats = new double[][]{
-                {0.294, 0.224}, {0.294, 0.424}, {0.294, 0.775},
-                {0.444, 0.224}, {0.444, 0.424}, {0.444, 0.775},
-                {0.594, 0.224}, {0.594, 0.424}, {0.594, 0.644},
-                {0.802, 0.269}, {0.728, 0.507}, {0.802, 0.507},
-                {0.728, 0.744}, {0.802, 0.744}
-            };
-        }
-
-        for (int i = 0; i < seats.length; i++) {
-            double width = seats[i][0] > 0.7
-                    ? (seats[i][0] < 0.76 ? 0.052 : 0.095)
-                    : 0.119;
-            addAnimatedSeatToCanvas(i + 1, seats[i][0], seats[i][1], width, 0.19, false);
-        }
-    }
-
-    private void renderHiAceDeluxeLayout() {
-        addCabSeats();
-
-        double[][] seats = {
-            {0.781, 0.486, 0.15, 0.20, 0},
-            {0.781, 0.692, 0.15, 0.20, 0},
-            {0.578, 0.196, 0.13, 0.16, 0},
-            {0.578, 0.358, 0.13, 0.16, 0},
-            {0.578, 0.521, 0.13, 0.16, 0},
-            {0.578, 0.684, 0.13, 0.16, 0},
-            {0.380, 0.215, 0.13, 0.20, 0},
-            {0.380, 0.420, 0.13, 0.20, 0},
-            {0.380, 0.590, 0.14, 0.14, 1},
-            {0.380, 0.760, 0.13, 0.20, 0},
-            {0.185, 0.215, 0.13, 0.20, 0},
-            {0.185, 0.420, 0.13, 0.20, 0},
-            {0.178, 0.590, 0.14, 0.14, 1},
-            {0.185, 0.760, 0.13, 0.20, 0}
-        };
-        for (int i = 0; i < seats.length; i++) {
-            addAnimatedSeatToCanvas(i + 1, seats[i][0], seats[i][1],
-                    seats[i][2], seats[i][3], seats[i][4] == 1);
-        }
-    }
-
-    private void addCabSeats() {
-        JComponent cabSeats = new JComponent() {
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-
-                int w = getWidth();
-                int h = getHeight();
-                int arc = Math.min(30, h / 3);
-                int leftWidth = (int) (w * 0.45);
-                int rightX = (int) (w * 0.48);
-                int rightWidth = w - rightX - 1;
-
-                g2.setColor(VanGoTheme.DANGER);
-                g2.fillRoundRect(1, 1, leftWidth, h - 2, arc, arc);
-                g2.fillRoundRect(rightX, 1, rightWidth, h - 2, arc, arc);
-                g2.setColor(VanGoTheme.NAVY_DARK);
-                g2.setStroke(new BasicStroke(2.0f));
-                g2.drawRoundRect(1, 1, leftWidth, h - 2, arc, arc);
-                g2.drawRoundRect(rightX, 1, rightWidth, h - 2, arc, arc);
-
-                g2.setStroke(new BasicStroke(1.8f));
-                g2.drawRoundRect((int) (w * 0.07), (int) (h * 0.35),
-                        (int) (w * 0.12), (int) (h * 0.30), arc / 2, arc / 2);
-                int wheelDiameter = (int) (h * 0.53);
-                int wheelX = rightX + rightWidth - wheelDiameter / 2;
-                int wheelY = (h - wheelDiameter) / 2;
-                g2.drawOval(wheelX, wheelY, wheelDiameter, wheelDiameter);
-                g2.drawLine(wheelX + wheelDiameter / 2, wheelY + 2,
-                        wheelX + wheelDiameter / 2, wheelY + wheelDiameter - 2);
-                g2.drawLine(wheelX + 2, wheelY + wheelDiameter / 2,
-                        wheelX + wheelDiameter - 2, wheelY + wheelDiameter / 2);
-                g2.dispose();
-            }
-        };
-        cabSeats.setOpaque(false);
-        setImageRelativeBounds(cabSeats, 0.781, 0.260, 0.15, 0.22);
-        vanBackgroundCanvas.add(cabSeats);
     }
 
     private void updateSeatSummaryDisplay() {
@@ -1195,8 +1094,6 @@ public class VanGoKiosk extends JFrame {
 
         return root;
     }
-
-    private String generatedReferenceNumber = "";
 
     private void populateSummaryDetails() {
         generatedReferenceNumber = "VG-" + (100000 + new Random().nextInt(900000));
