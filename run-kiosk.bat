@@ -2,23 +2,36 @@
 setlocal
 cd /d "%~dp0"
 
-set "JAVAFX_LIB=%~dp0javafx-sdk-27.0.1\lib"
-if not exist "%JAVAFX_LIB%\javafx.web.jar" (
-    echo JavaFX SDK not found: "%JAVAFX_LIB%"
-    pause
-    exit /b 1
-)
-
 if not exist "out" mkdir "out"
 
-javac -encoding UTF-8 --module-path "%JAVAFX_LIB%" --add-modules javafx.controls,javafx.web,javafx.swing -d "out" *.java
+echo Compiling VanGoKiosk source files...
+javac --module-path "javafx-sdk-27.0.1\lib" --add-modules javafx.controls,javafx.swing,javafx.web -cp ".;lib\*" -d "out" *.java
 if errorlevel 1 (
-    echo VanGo compilation failed.
+    echo.
+    echo Compilation failed. Please check the errors above.
     pause
     exit /b 1
 )
 
-java --module-path "%JAVAFX_LIB%" --add-modules javafx.controls,javafx.web,javafx.swing -cp "out" VanGoKiosk
-set "EXIT_CODE=%ERRORLEVEL%"
-if not "%EXIT_CODE%"=="0" pause
-exit /b %EXIT_CODE%
+if exist "map2.html" (
+    copy /y "map2.html" "out\map2.html" >nul
+)
+
+if exist "map_tiles" (
+    xcopy /e /i /y "map_tiles" "out\map_tiles" >nul
+)
+
+if exist "images" (
+    xcopy /e /i /y "images" "out\images" >nul
+)
+
+echo Launching VanGoKiosk...
+java --module-path "javafx-sdk-27.0.1\lib" --add-modules javafx.controls,javafx.swing,javafx.web -cp "out;lib\*" VanGoKiosk
+if errorlevel 1 (
+    echo.
+    echo Application exited with an error.
+    pause
+    exit /b 1
+)
+
+endlocal

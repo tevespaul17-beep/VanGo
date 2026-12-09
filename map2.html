@@ -1,342 +1,664 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <meta charset="utf-8" />
-    <title>VanGo Leyte GPS</title>
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <style>
-        html, body, #map {
-            width: 100%;
-            height: 100%;
-            margin: 0;
-            padding: 0;
-            background: #E2E8F0;
-            overflow: hidden;
-        }
-        .leaflet-container {
-            font-family: 'Segoe UI', Roboto, Arial, sans-serif;
-            background: #E2E8F0 !important;
-        }
-
-        /* Prevent JavaFX WebView tile tearing and missing blocks */
-        .leaflet-tile,
-        .leaflet-tile-container,
-        .leaflet-pane,
-        .leaflet-map-pane {
-            will-change: auto !important;
-            -webkit-backface-visibility: visible !important;
-            backface-visibility: visible !important;
-        }
-
-        .custom-marker {
-            background-color: #FF6B00;
-            border: 2px solid #1E293B;
-            border-radius: 50%;
-            width: 14px;
-            height: 14px;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.35);
-            cursor: pointer;
-        }
-        .custom-marker.active {
-            background-color: #2563EB;
-            border-color: #FFFFFF;
-            box-shadow: 0 0 0 3px #2563EB, 0 3px 6px rgba(0,0,0,0.4);
-        }
-        .hub-marker {
-            background-color: #1E293B;
-            border: 3px solid #FF6B00;
-            width: 20px;
-            height: 20px;
-        }
-        .waypoint-dot {
-            background-color: #FF6B00;
-            border: 2px solid #FFFFFF;
-            border-radius: 50%;
-            width: 11px;
-            height: 11px;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.45);
-        }
-        .waypoint-dot.start { background-color: #1E293B; }
-        .waypoint-dot.end   { background-color: #2563EB; }
-
-        /* Permanent clean pin labels positioned right beside each municipality */
-        .pin-label {
-            background: rgba(255, 255, 255, 0.92);
-            border: 1px solid #CBD5E1;
-            border-radius: 4px;
-            color: #0F172A;
-            font-family: 'Segoe UI', Roboto, Arial, sans-serif;
-            font-size: 11px;
-            font-weight: 700;
-            padding: 1px 5px;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.18);
-            white-space: nowrap;
-        }
-        .pin-label::before {
-            display: none;
-        }
-        .pin-label.hub-label {
-            background: #1E293B;
-            color: #FFFFFF;
-            border-color: #FF6B00;
-        }
-        .pin-label.active-label {
-            background: #2563EB;
-            color: #FFFFFF;
-            border-color: #1D4ED8;
-        }
-    </style>
-    <script>
-        // Force 2D top/left positioning in JavaFX WebView
-        window.L_DISABLE_3D = true;
-    </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VanGO — Live GPS Route Map</title>
+  <link rel="stylesheet" href="leaflet/leaflet.css" />
+  <style>
+    html, body, #map {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background: #e2e8f0;
+      font-family: "Segoe UI", Arial, sans-serif;
+    }
+    .stop-label {
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #0f172a;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.16);
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .stop-label.origin-label {
+      background: #0f172a;
+      color: #ffffff;
+      border-color: #0f172a;
+    }
+    .stop-label.active-label {
+      background: #ea580c;
+      color: #ffffff;
+      border-color: #9a3412;
+      font-size: 12px;
+      z-index: 999 !important;
+    }
+  </style>
 </head>
 <body>
-    <div id="map"></div>
+  <div id="map"></div>
 
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script>
-        // Exact Poblacion / Town Center GPS coordinates aligned to Esri map labels & highways
-        var locations = {
-            // Hub
-            "Ormoc City":            {lat: 11.0064, lng: 124.6075, isHub: true, dir: 'right'},
+  <script src="leaflet/leaflet.js"></script>
+  <script>
+    const STOPS = {
+      // Origin & West/South-West Leyte
+      "Ormoc City": [11.0059, 124.6075],
+      "Albuera": [10.9169, 124.6961],
+      "Baybay City": [10.6786, 124.8006],
+      "Inopacan": [10.5064, 124.7386],
+      "Hindang": [10.4339, 124.7258],
+      "Hilongos": [10.3767, 124.7503],
+      "Bato": [10.3289, 124.7931],
+      "Matalom": [10.2889, 124.7942],
 
-            // South Corridor (Ormoc -> Baybay -> Hilongos -> Bato -> Maasin)
-            "Albuera":               {lat: 10.9167, lng: 124.6961, dir: 'right'},
-            "Baybay City":           {lat: 10.6786, lng: 124.8006, dir: 'right'},
-            "Inopacan":              {lat: 10.5011, lng: 124.7375, dir: 'left'},
-            "Hindang":               {lat: 10.4361, lng: 124.7253, dir: 'left'},
-            "Hilongos":              {lat: 10.3764, lng: 124.7481, dir: 'left'},
-            "Bato":                  {lat: 10.3267, lng: 124.7919, dir: 'right'},
-            "Matalom":               {lat: 10.2736, lng: 124.7875, dir: 'left'},
-            "Maasin City":           {lat: 10.1336, lng: 124.8447, dir: 'right'},
+      // North-West Leyte & Biliran
+      "Merida": [10.9158, 124.5408],
+      "Isabel": [10.9231, 124.4353],
+      "Palompon": [11.0497, 124.3869],
+      "Matag-ob": [11.1489, 124.4694],
+      "Villaba": [11.2147, 124.3961],
+      "Tabango": [11.3039, 124.3792],
+      "San Isidro": [11.4189, 124.3556],
+      "Calubian": [11.4450, 124.4269],
+      "Leyte": [11.3728, 124.4917],
+      "Biliran": [11.4644, 124.4767],
+      "Naval": [11.5617, 124.3969],
 
-            // East Corridor (Ormoc -> Kananga -> Carigara -> Jaro -> Palo -> Tacloban)
-            "Kananga":               {lat: 11.1867, lng: 124.5597, dir: 'left'},
-            "Capoocan":              {lat: 11.2925, lng: 124.6447, dir: 'top'},
-            "Carigara":              {lat: 11.3014, lng: 124.6875, dir: 'right'},
-            "Tunga":                 {lat: 11.2456, lng: 124.7486, dir: 'right'},
-            "Jaro":                  {lat: 11.1856, lng: 124.7847, dir: 'left'},
-            "Alangalang":            {lat: 11.2056, lng: 124.8469, dir: 'top'},
-            "Santa Fe":              {lat: 11.1847, lng: 124.9161, dir: 'top'},
-            "Palo":                  {lat: 11.1583, lng: 124.9917, dir: 'left'},
-            "Tanauan":               {lat: 11.1097, lng: 125.0161, dir: 'left'},
-            "Tacloban City":         {lat: 11.2433, lng: 125.0047, dir: 'right'},
+      // North, Central & East Leyte
+      "Kananga": [11.1536, 124.5656],
+      "Capoocan": [11.2953, 124.5256],
+      "Carigara": [11.2994, 124.6878],
+      "Barugo": [11.3219, 124.7364],
+      "Tunga": [11.2250, 124.7436],
+      "Jaro": [11.1744, 124.7972],
+      "San Miguel": [11.4486, 124.8414],
+      "Babatngon": [11.4231, 125.0186],
+      "Alangalang": [11.2194, 124.8531],
+      "Santa Fe": [11.1869, 124.9258],
+      "Pastrana": [11.1322, 124.8839],
+      "Dagami": [11.0619, 124.9019],
+      "Tabontabon": [11.0369, 124.9667],
+      "Palo": [11.1583, 124.9900],
+      "Tacloban City": [11.2447, 125.0039],
+      "Tanauan": [11.1069, 125.0169],
+      "Tolosa": [11.0619, 125.0339],
+      "Dulag": [10.9553, 125.0336],
+      "Julita": [10.9467, 124.9500],
+      "Burauen": [10.9775, 124.8883],
+      "La Paz": [10.7422, 124.9850],
+      "Mayorga": [10.8969, 125.0086],
+      "MacArthur": [10.7683, 124.9950],
+      "Javier": [10.8058, 124.9069],
+      "Abuyog": [10.7464, 125.0094],
+      "Mahaplag": [10.5944, 124.9722],
 
-            // West Corridor (Ormoc -> Merida -> Isabel -> Palompon)
-            "Merida":                {lat: 10.9094, lng: 124.5378, dir: 'left'},
-            "Isabel":                {lat: 10.9275, lng: 124.4342, dir: 'left'},
-            "Palompon":              {lat: 11.0497, lng: 124.3853, dir: 'left'},
+      // Southern Leyte
+      "Maasin City": [10.1335, 124.8447],
+      "Macrohon": [10.0956, 124.8922],
+      "Padre Burgos": [10.0369, 125.0169],
+      "Limasawa": [9.9167, 125.0667],
+      "Malitbog": [10.1619, 124.9967],
+      "Tomas Oppus": [10.2461, 124.9850],
+      "Bontoc": [10.2547, 124.9806],
+      "Sogod": [10.3867, 124.9808],
+      "Libagon": [10.3044, 125.0339],
+      "Liloan": [10.1583, 125.1250],
+      "San Francisco": [10.0681, 125.1619],
+      "Pintuyan": [9.9611, 125.2722],
+      "San Ricardo": [9.9278, 125.2806],
+      "Saint Bernard": [10.2950, 125.1342],
+      "San Juan": [10.2897, 125.2022],
+      "Anahawan": [10.2969, 125.2244],
+      "Hinundayan": [10.3586, 125.2492],
+      "Hinunangan": [10.4050, 125.1972],
+      "Silago": [10.5250, 125.1333]
+    };
 
-            // North / Biliran Corridor (Ormoc -> Kananga -> Capoocan -> Leyte -> Biliran -> Naval)
-            "Leyte":                 {lat: 11.3753, lng: 124.4922, dir: 'right'},
-            "Biliran":               {lat: 11.4664, lng: 124.4744, dir: 'right'},
-            "Naval":                 {lat: 11.5619, lng: 124.3967, dir: 'left'},
+    const ALIASES = {
+      "ormoc": "Ormoc City",
+      "ormoc city": "Ormoc City",
+      "baybay": "Baybay City",
+      "baybay city": "Baybay City",
+      "maasin": "Maasin City",
+      "maasin city": "Maasin City",
+      "tacloban": "Tacloban City",
+      "tacloban city": "Tacloban City",
+      "sogod": "Sogod",
+      "sogod (so. leyte)": "Sogod",
+      "sogod (southern leyte)": "Sogod",
+      "san juan (so. leyte)": "San Juan",
+      "palompon": "Palompon",
+      "naval": "Naval",
+      "abuyog": "Abuyog"
+    };
 
-            // Southern Leyte Pacific / Sogod Bay Corridor
-            "Bontoc":                {lat: 10.3547, lng: 124.9675, dir: 'left'},
-            "Sogod":                 {lat: 10.3864, lng: 124.9806, dir: 'right'},
-            "Sogod (So. Leyte)":     {lat: 10.3864, lng: 124.9806, dir: 'right', alias: true},
-            "Libagon":               {lat: 10.2969, lng: 125.0503, dir: 'right'},
-            "Saint Bernard":         {lat: 10.2669, lng: 125.1336, dir: 'top'},
-            "San Juan":              {lat: 10.2661, lng: 125.1669, dir: 'right'},
-            "San Juan (So. Leyte)":  {lat: 10.2661, lng: 125.1669, dir: 'right', alias: true},
-            "Hinundayan":            {lat: 10.3519, lng: 125.2506, dir: 'right'},
-            "Hinunangan":            {lat: 10.4017, lng: 125.1997, dir: 'top'}
-        };
+    function resolveStopName(raw) {
+      if (!raw) return "";
+      const trimmed = String(raw).trim();
+      if (STOPS[trimmed]) return trimmed;
+      const lower = trimmed.toLowerCase();
+      if (ALIASES[lower]) return ALIASES[lower];
+      const noParen = lower.replace(/\s*\(.*?\)\s*/g, "").trim();
+      if (ALIASES[noParen]) return ALIASES[noParen];
+      for (const key of Object.keys(STOPS)) {
+        if (key.toLowerCase() === lower || key.toLowerCase() === noParen) {
+          return key;
+        }
+      }
+      return trimmed;
+    }
 
-        var map = L.map('map', {
-            zoomControl: true,
-            minZoom: 8,
-            maxZoom: 16,
-            zoomAnimation: false,
-            fadeAnimation: false,
-            markerZoomAnimation: false,
-            preferCanvas: true
-        }).setView([10.75, 124.80], 9);
+    const ROAD_SEGMENTS = {
+      "Ormoc City->Albuera": [
+        [11.0059, 124.6075], [10.9890, 124.6145], [10.9715, 124.6245],
+        [10.9550, 124.6420], [10.9395, 124.6630], [10.9265, 124.6820],
+        [10.9169, 124.6961]
+      ],
+      "Albuera->Baybay City": [
+        [10.9169, 124.6961], [10.8920, 124.7140], [10.8610, 124.7365],
+        [10.8260, 124.7600], [10.7880, 124.7795], [10.7480, 124.7925],
+        [10.7120, 124.7995], [10.6786, 124.8006]
+      ],
+      "Baybay City->Inopacan": [
+        [10.6786, 124.8006], [10.6480, 124.7965], [10.6150, 124.7860],
+        [10.5820, 124.7715], [10.5480, 124.7540], [10.5220, 124.7435],
+        [10.5064, 124.7386]
+      ],
+      "Inopacan->Hindang": [
+        [10.5064, 124.7386], [10.4840, 124.7305], [10.4610, 124.7250],
+        [10.4450, 124.7240], [10.4339, 124.7258]
+      ],
+      "Hindang->Hilongos": [
+        [10.4339, 124.7258], [10.4150, 124.7285], [10.3980, 124.7355],
+        [10.3860, 124.7430], [10.3767, 124.7503]
+      ],
+      "Hilongos->Bato": [
+        [10.3767, 124.7503], [10.3620, 124.7605], [10.3480, 124.7730],
+        [10.3375, 124.7845], [10.3289, 124.7931]
+      ],
+      "Bato->Bontoc": [
+        [10.3289, 124.7931], [10.3240, 124.8120], [10.3205, 124.8350],
+        [10.3150, 124.8580], [10.3030, 124.8820], [10.2870, 124.9080],
+        [10.2730, 124.9340], [10.2625, 124.9580], [10.2547, 124.9806]
+      ],
+      "Bontoc->Sogod": [
+        [10.2547, 124.9806], [10.2740, 124.9815], [10.2960, 124.9790],
+        [10.3180, 124.9775], [10.3410, 124.9765], [10.3640, 124.9785],
+        [10.3867, 124.9808]
+      ],
+      "Bato->Sogod": [
+        [10.3289, 124.7931], [10.3240, 124.8120], [10.3205, 124.8350],
+        [10.3150, 124.8580], [10.3030, 124.8820], [10.2870, 124.9080],
+        [10.2730, 124.9340], [10.2625, 124.9580], [10.2547, 124.9806],
+        [10.2740, 124.9815], [10.2960, 124.9790], [10.3180, 124.9775],
+        [10.3410, 124.9765], [10.3640, 124.9785], [10.3867, 124.9808]
+      ],
+      "Bato->Matalom": [
+        [10.3289, 124.7931], [10.3160, 124.7915], [10.3025, 124.7910],
+        [10.2889, 124.7942]
+      ],
+      "Matalom->Maasin City": [
+        [10.2889, 124.7942], [10.2620, 124.7960], [10.2340, 124.8015],
+        [10.2050, 124.8095], [10.1780, 124.8205], [10.1540, 124.8325],
+        [10.1335, 124.8447]
+      ],
+      "Ormoc City->Merida": [
+        [11.0059, 124.6075], [10.9840, 124.6015], [10.9620, 124.5910],
+        [10.9410, 124.5735], [10.9250, 124.5555], [10.9158, 124.5408]
+      ],
+      "Merida->Isabel": [
+        [10.9158, 124.5408], [10.9085, 124.5160], [10.9035, 124.4890],
+        [10.9045, 124.4620], [10.9135, 124.4450], [10.9231, 124.4353]
+      ],
+      "Isabel->Palompon": [
+        [10.9231, 124.4353], [10.9420, 124.4190], [10.9650, 124.4050],
+        [10.9900, 124.3945], [11.0160, 124.3885], [11.0360, 124.3865],
+        [11.0497, 124.3869]
+      ],
+      "Ormoc City->Kananga": [
+        [11.0059, 124.6075], [11.0350, 124.6050], [11.0680, 124.5990],
+        [11.1020, 124.5880], [11.1300, 124.5760], [11.1536, 124.5656]
+      ],
+      "Kananga->Carigara": [
+        [11.1536, 124.5656], [11.1920, 124.5680], [11.2320, 124.5780],
+        [11.2680, 124.5980], [11.2920, 124.6350], [11.2994, 124.6878]
+      ],
+      "Carigara->Jaro": [
+        [11.2994, 124.6878], [11.2720, 124.7120], [11.2420, 124.7380],
+        [11.2080, 124.7680], [11.1744, 124.7972]
+      ],
+      "Jaro->Palo": [
+        [11.1744, 124.7972], [11.1730, 124.8450], [11.1690, 124.8950],
+        [11.1630, 124.9450], [11.1583, 124.9900]
+      ],
+      "Palo->Tacloban City": [
+        [11.1583, 124.9900], [11.1850, 124.9930], [11.2150, 124.9980],
+        [11.2447, 125.0039]
+      ],
+      "Kananga->Leyte": [
+        [11.1536, 124.5656], [11.2050, 124.5460], [11.2620, 124.5240],
+        [11.3180, 124.5050], [11.3728, 124.4917]
+      ],
+      "Leyte->Biliran": [
+        [11.3728, 124.4917], [11.4050, 124.4860], [11.4380, 124.4810],
+        [11.4644, 124.4767]
+      ],
+      "Biliran->Naval": [
+        [11.4644, 124.4767], [11.4950, 124.4600], [11.5280, 124.4320],
+        [11.5617, 124.3969]
+      ]
+    };
 
-        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
-            maxZoom: 16,
-            attribution: 'Tiles &copy; Esri &mdash; OpenStreetMap contributors',
-            updateWhenIdle: false,
-            updateWhenZooming: false,
-            keepBuffer: 6
+    const CORRIDORS = {
+      "Maasin City": ["Ormoc City", "Albuera", "Baybay City", "Inopacan", "Hindang", "Hilongos", "Bato", "Matalom", "Maasin City"],
+      "Baybay City": ["Ormoc City", "Albuera", "Baybay City"],
+      "Sogod": ["Ormoc City", "Albuera", "Baybay City", "Inopacan", "Hindang", "Hilongos", "Bato", "Bontoc", "Sogod"],
+      "Tacloban City": ["Ormoc City", "Kananga", "Carigara", "Jaro", "Palo", "Tacloban City"],
+      "Naval": ["Ormoc City", "Kananga", "Leyte", "Biliran", "Naval"],
+      "Palompon": ["Ormoc City", "Merida", "Isabel", "Palompon"]
+    };
+
+    let mapReady = false;
+    let pendingCall = null;
+    let map = null;
+    let routeGroup = null;
+    let markers = {};
+    let lockedMinZoom = 9;
+    let activeRoute = CORRIDORS["Maasin City"].slice();
+    let activeWaypointPath = CORRIDORS["Baybay City"].slice();
+    let highlightedStop = "Baybay City";
+    let routeDrawToken = 0;
+
+    function normalizeCorridor(rawArr, destHint) {
+      const list = (Array.isArray(rawArr) ? rawArr : [])
+        .map(resolveStopName)
+        .filter(n => STOPS[n]);
+
+      if (!list.length || list[0] !== "Ormoc City") {
+        list.unshift("Ormoc City");
+      }
+
+      const cleanDest = resolveStopName(destHint);
+      if (cleanDest === "Sogod" || list.includes("Sogod")) {
+        const sogodBase = CORRIDORS["Sogod"].slice();
+        const extraStops = list.filter(s => !sogodBase.includes(s));
+        return extraStops.length ? sogodBase.concat(extraStops) : sogodBase;
+      }
+
+      if (list.length === 2 && CORRIDORS[list[1]]) {
+        return CORRIDORS[list[1]].slice();
+      }
+      return list;
+    }
+
+    function trimStopsToWaypoint(corridorList, waypointName) {
+      if (!Array.isArray(corridorList) || !corridorList.length) return [];
+      const wp = resolveStopName(waypointName);
+      if (!wp || wp === "Ormoc City") return corridorList.slice();
+      const idx = corridorList.findIndex(s => s.toLowerCase() === wp.toLowerCase());
+      if (idx >= 0) {
+        return corridorList.slice(0, idx + 1);
+      }
+      return STOPS[wp] ? corridorList.concat([wp]) : corridorList.slice();
+    }
+
+    window.updateCorridorRoute = function (dest, waypoint, fullStops, activeStops) {
+      if (!mapReady) {
+        pendingCall = () => window.updateCorridorRoute(dest, waypoint, fullStops, activeStops);
+        return;
+      }
+      const cleanDest = resolveStopName(dest);
+      const cleanWay = resolveStopName(waypoint);
+
+      const corridorSource = (Array.isArray(fullStops) && fullStops.length >= 2)
+        ? fullStops
+        : (CORRIDORS[cleanDest] ? CORRIDORS[cleanDest].slice() : ["Ormoc City", cleanDest]);
+
+      activeRoute = normalizeCorridor(corridorSource, cleanDest);
+
+      if (Array.isArray(activeStops) && activeStops.length >= 2) {
+        activeWaypointPath = activeStops.map(resolveStopName).filter(n => STOPS[n]);
+      } else {
+        activeWaypointPath = trimStopsToWaypoint(activeRoute, cleanWay || cleanDest);
+      }
+
+      highlightedStop = cleanWay || cleanDest || activeWaypointPath[activeWaypointPath.length - 1];
+      drawRoute(activeRoute, activeWaypointPath, highlightedStop);
+    };
+
+    window.updateRoute = function (dest, waypoint) {
+      if (!mapReady) {
+        pendingCall = () => window.updateRoute(dest, waypoint);
+        return;
+      }
+      const cleanDest = resolveStopName(dest);
+      const cleanWay = resolveStopName(waypoint);
+      const base = CORRIDORS[cleanDest] ? CORRIDORS[cleanDest].slice() : ["Ormoc City", cleanDest];
+      activeRoute = normalizeCorridor(base, cleanDest);
+      activeWaypointPath = trimStopsToWaypoint(activeRoute, cleanWay || cleanDest);
+      highlightedStop = cleanWay || cleanDest;
+      drawRoute(activeRoute, activeWaypointPath, highlightedStop);
+    };
+
+    window.previewCustomRoute = function (arr) {
+      if (!Array.isArray(arr) || !arr.length) return;
+      if (!mapReady) {
+        pendingCall = () => window.previewCustomRoute(arr);
+        return;
+      }
+      const resolved = arr.map(resolveStopName).filter(n => STOPS[n]);
+      activeRoute = normalizeCorridor(resolved, resolved[resolved.length - 1]);
+      activeWaypointPath = resolved.slice();
+      highlightedStop = activeWaypointPath[activeWaypointPath.length - 1];
+      drawRoute(activeRoute, activeWaypointPath, highlightedStop);
+    };
+
+    window.syncMapSize = function () {
+      if (mapReady && map) map.invalidateSize();
+    };
+
+    function updateMarkerStyles(corridorList, waypointList, focusStop) {
+      if (!mapReady || !map) return;
+      const corridorSet = new Set(corridorList || []);
+      const waypointSet = new Set(waypointList || []);
+
+      Object.entries(markers).forEach(([name, m]) => {
+        const isOrigin = name === "Ormoc City";
+        const isFocus = focusStop && name.toLowerCase() === focusStop.toLowerCase();
+        const isOnWaypoint = waypointSet.has(name);
+        const isOnCorridor = corridorSet.has(name);
+
+        m.setStyle({
+          radius: isFocus ? 9 : (isOrigin ? 7.5 : (isOnWaypoint ? 6.5 : (isOnCorridor ? 5 : 4))),
+          color: isFocus ? "#0f172a" : "#1e293b",
+          weight: isFocus ? 3 : 1.5,
+          fillColor: isFocus
+            ? "#f97316"
+            : (isOrigin ? "#0f172a" : (isOnWaypoint ? "#ea580c" : (isOnCorridor ? "#94a3b8" : "#cbd5e1"))),
+          fillOpacity: isFocus || isOnWaypoint || isOrigin ? 1.0 : (isOnCorridor ? 0.85 : 0.55)
+        });
+
+        const hideCrowdedNeighbor =
+          !isFocus &&
+          focusStop === "Maasin City" &&
+          (name === "Bato" || name === "Matalom" || name === "Hilongos" || name === "Hindang");
+
+        if ((isOrigin || isFocus || isOnWaypoint) && !hideCrowdedNeighbor) {
+          m.openTooltip();
+          const el = m.getTooltip() && m.getTooltip().getElement();
+          if (el) el.classList.toggle("active-label", Boolean(isFocus));
+        } else {
+          m.closeTooltip();
+        }
+      });
+    }
+
+    function getFallbackSegment(a, b) {
+      const k1 = `${a}->${b}`, k2 = `${b}->${a}`;
+      if (ROAD_SEGMENTS[k1]) return ROAD_SEGMENTS[k1].slice();
+      if (ROAD_SEGMENTS[k2]) return ROAD_SEGMENTS[k2].slice().reverse();
+      if (STOPS[a] && STOPS[b]) return [STOPS[a], STOPS[b]];
+      return [];
+    }
+
+    function buildFallbackPolyline(routeNames) {
+      const pts = [];
+      for (let i = 0; i < routeNames.length - 1; i++) {
+        const seg = getFallbackSegment(routeNames[i], routeNames[i + 1]);
+        if (seg.length) {
+          if (i > 0) seg.shift();
+          pts.push(...seg);
+        }
+      }
+      return pts;
+    }
+
+    async function resolveRoadPolyline(routeNames) {
+      const pts = [];
+      for (let i = 0; i < routeNames.length - 1; i++) {
+        const a = routeNames[i];
+        const b = routeNames[i + 1];
+        const cA = STOPS[a];
+        const cB = STOPS[b];
+        if (!cA || !cB) continue;
+
+        let seg = getFallbackSegment(a, b);
+        const legKey = `vango_leg_v4_${a}_${b}`;
+        const cached = localStorage.getItem(legKey);
+        if (cached) {
+          try {
+            const parsed = JSON.parse(cached);
+            if (Array.isArray(parsed) && parsed.length >= 2) {
+              seg = parsed;
+            }
+          } catch {}
+        } else if (navigator.onLine) {
+          try {
+            const url = `https://router.project-osrm.org/route/v1/driving/${cA[1]},${cA[0]};${cB[1]},${cB[0]}?overview=full&geometries=geojson`;
+            const res = await fetch(url);
+            const data = await res.json();
+            if (data.routes && data.routes[0] && data.routes[0].geometry && Array.isArray(data.routes[0].geometry.coordinates)) {
+              const roadCoords = data.routes[0].geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+              if (roadCoords.length >= 2) {
+                seg = roadCoords;
+                localStorage.setItem(legKey, JSON.stringify(seg));
+              }
+            }
+          } catch {}
+        }
+
+        if (seg.length) {
+          if (i > 0) seg.shift();
+          pts.push(...seg);
+        }
+      }
+      return pts;
+    }
+
+    function renderPolylineOnMap(corridorNames, waypointNames, fullPts, activePts, focusStop) {
+      if (!mapReady || !routeGroup) return;
+      routeGroup.clearLayers();
+
+      const primaryPts = (activePts && activePts.length >= 2) ? activePts : fullPts;
+      if (!primaryPts || primaryPts.length < 2) {
+        updateMarkerStyles(corridorNames, waypointNames, focusStop);
+        return;
+      }
+
+      // Remaining corridor beyond waypoint shown as subtle dashed guide
+      if (fullPts && fullPts.length >= 2 && activePts && activePts.length >= 2 && fullPts.length > activePts.length) {
+        L.polyline(fullPts, {
+          color: "#64748b",
+          weight: 4,
+          dashArray: "6, 8",
+          opacity: 0.65
+        }).addTo(routeGroup);
+      }
+
+      // Active waypoint line from Ormoc up to selected drop-off stop
+      L.polyline(primaryPts, { color: "#ffffff", weight: 8, opacity: 0.92 }).addTo(routeGroup);
+      L.polyline(primaryPts, { color: "#ea580c", weight: 5, opacity: 0.98 }).addTo(routeGroup);
+
+      updateMarkerStyles(corridorNames, waypointNames, focusStop);
+
+      const bounds = L.latLngBounds(primaryPts);
+      if (bounds.isValid()) {
+        map.flyToBounds(bounds, {
+          padding: [42, 42],
+          maxZoom: Math.max(lockedMinZoom + 2, 12)
+        });
+      }
+    }
+
+    async function drawRoute(corridorNames, waypointNames, focusStop) {
+      if (!mapReady || !routeGroup) return;
+      const token = ++routeDrawToken;
+      const validCorridor = normalizeCorridor(corridorNames, focusStop);
+      const validWaypoint = (Array.isArray(waypointNames) && waypointNames.length >= 2)
+        ? waypointNames.map(resolveStopName).filter(n => STOPS[n])
+        : trimStopsToWaypoint(validCorridor, focusStop);
+
+      if (validCorridor.length < 2 && validWaypoint.length < 2) {
+        routeGroup.clearLayers();
+        updateMarkerStyles(validCorridor, validWaypoint, focusStop);
+        return;
+      }
+
+      const immediateFull = buildFallbackPolyline(validCorridor);
+      const immediateActive = buildFallbackPolyline(validWaypoint);
+      renderPolylineOnMap(validCorridor, validWaypoint, immediateFull, immediateActive, focusStop);
+
+      const [snappedFull, snappedActive] = await Promise.all([
+        resolveRoadPolyline(validCorridor),
+        resolveRoadPolyline(validWaypoint)
+      ]);
+
+      if (token === routeDrawToken) {
+        renderPolylineOnMap(
+          validCorridor,
+          validWaypoint,
+          snappedFull.length >= 2 ? snappedFull : immediateFull,
+          snappedActive.length >= 2 ? snappedActive : immediateActive,
+          focusStop
+        );
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      if (typeof L === "undefined") return;
+
+      const REGION_BOUNDS = L.latLngBounds([9.80, 124.05], [11.90, 125.55]);
+      map = L.map("map", {
+        maxBounds: REGION_BOUNDS,
+        maxBoundsViscosity: 0.9,
+        maxZoom: 17
+      });
+
+      const HybridTileLayer = L.TileLayer.extend({
+        createTile: function (coords, done) {
+          const tile = document.createElement("canvas");
+          tile.width = 256;
+          tile.height = 256;
+          const ctx = tile.getContext("2d");
+
+          const localUrl = `map_tiles/${coords.z}/${coords.x}/${coords.y}.png`;
+          const onlineUrl = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coords.z}/${coords.y}/${coords.x}`;
+
+          function drawFallbackParent(z, x, y, sx, sy, sw, sh) {
+            if (z < 8) {
+              done(null, tile);
+              return;
+            }
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            img.onload = () => {
+              ctx.drawImage(img, sx, sy, sw, sh, 0, 0, 256, 256);
+              done(null, tile);
+            };
+            img.onerror = () => {
+              const px = Math.floor(x / 2);
+              const py = Math.floor(y / 2);
+              const halfW = sw / 2;
+              const halfH = sh / 2;
+              const nextSx = (x % 2) * halfW + (sx / 2);
+              const nextSy = (y % 2) * halfH + (sy / 2);
+              drawFallbackParent(z - 1, px, py, nextSx, nextSy, halfW, halfH);
+            };
+            img.src = `map_tiles/${z}/${x}/${y}.png`;
+          }
+
+          function tryLocal() {
+            const localImg = new Image();
+            localImg.onload = () => {
+              ctx.drawImage(localImg, 0, 0, 256, 256);
+              done(null, tile);
+            };
+            localImg.onerror = () => {
+              if (coords.z > 8) {
+                const pz = coords.z - 1;
+                const px = Math.floor(coords.x / 2);
+                const py = Math.floor(coords.y / 2);
+                const sx = (coords.x % 2) * 128;
+                const sy = (coords.y % 2) * 128;
+                drawFallbackParent(pz, px, py, sx, sy, 128, 128);
+              } else {
+                done(null, tile);
+              }
+            };
+            localImg.src = localUrl;
+          }
+
+          if (navigator.onLine) {
+            const netImg = new Image();
+            netImg.crossOrigin = "anonymous";
+            netImg.onload = () => {
+              ctx.drawImage(netImg, 0, 0, 256, 256);
+              done(null, tile);
+            };
+            netImg.onerror = tryLocal;
+            netImg.src = onlineUrl;
+          } else {
+            tryLocal();
+          }
+
+          return tile;
+        }
+      });
+
+      new HybridTileLayer("", {
+        attribution: "Tiles &copy; Esri &bull; Offline Cache Ready",
+        minZoom: 8,
+        maxZoom: 17
+      }).addTo(map);
+
+      map.fitBounds([[10.02, 124.25], [11.72, 125.32]]);
+      lockedMinZoom = map.getZoom();
+      map.setMinZoom(lockedMinZoom);
+
+      routeGroup = L.layerGroup().addTo(map);
+
+      Object.entries(STOPS).forEach(([name, latlng]) => {
+        const isOrigin = name === "Ormoc City";
+        const marker = L.circleMarker(latlng, {
+          radius: isOrigin ? 7.5 : 5,
+          color: "#0f172a",
+          weight: 2,
+          fillColor: isOrigin ? "#0f172a" : "#ea580c",
+          fillOpacity: 0.92
         }).addTo(map);
 
-        var routeLayer = L.layerGroup().addTo(map);
-        var markerLayer = L.layerGroup().addTo(map);
-        var destMarkers = {};
-        var lastBounds = null;
+        marker.bindTooltip(name, {
+          permanent: false,
+          direction: "right",
+          offset: [8, 0],
+          className: isOrigin ? "stop-label origin-label" : "stop-label"
+        });
 
-        function syncMapSize() {
-            map.invalidateSize({animate: false});
-            if (lastBounds) {
-                map.fitBounds(lastBounds, {padding: [55, 55], animate: false});
-            }
-        }
+        marker.on("click", () => {
+          if (window.javaBridge && typeof window.javaBridge.onDestinationPicked === "function") {
+            window.javaBridge.onDestinationPicked(name);
+          }
+        });
 
-        window.addEventListener('resize', syncMapSize);
-        setTimeout(syncMapSize, 150);
-        setTimeout(syncMapSize, 500);
+        markers[name] = marker;
+      });
 
-        function getOffsetForDir(dir, isHub) {
-            var r = isHub ? 12 : 9;
-            if (dir === 'left')   return [-r, 0];
-            if (dir === 'top')    return [0, -r];
-            if (dir === 'bottom') return [0, r];
-            return [r, 0];
-        }
+      map.on("zoomend", () => updateMarkerStyles(activeRoute, activeWaypointPath, highlightedStop));
+      mapReady = true;
 
-        function buildMarkers() {
-            Object.keys(locations).forEach(function(name) {
-                var loc = locations[name];
-                if (loc.alias) return; // Avoid duplicate overlapping pins for "(So. Leyte)" aliases
-
-                var isHub = !!loc.isHub;
-                var dir = loc.dir || 'right';
-                var icon = L.divIcon({
-                    className: '',
-                    html: '<div class="custom-marker ' + (isHub ? 'hub-marker' : '') + '"></div>',
-                    iconSize: isHub ? [20, 20] : [14, 14],
-                    iconAnchor: isHub ? [10, 10] : [7, 7]
-                });
-
-                var m = L.marker([loc.lat, loc.lng], {icon: icon}).addTo(markerLayer);
-                m.bindTooltip(name, {
-                    permanent: true,
-                    direction: dir,
-                    offset: getOffsetForDir(dir, isHub),
-                    className: 'pin-label' + (isHub ? ' hub-label' : '')
-                });
-                m.on('click', function() { pickDestination(name); });
-                destMarkers[name] = m;
-            });
-
-            // Link alias names to their primary marker so active styling works for both
-            destMarkers["Sogod (So. Leyte)"] = destMarkers["Sogod"];
-            destMarkers["San Juan (So. Leyte)"] = destMarkers["San Juan"];
-        }
-
-        function pickDestination(name) {
-            if (window.javaBridge && window.javaBridge.onDestinationPicked) {
-                window.javaBridge.onDestinationPicked(name);
-            }
-        }
-
-        function updateRoute(destName, waypointName, customRoute) {
-            map.invalidateSize({animate: false});
-            routeLayer.clearLayers();
-            if (!destName) return;
-
-            // Reset active states on all pins & labels
-            Object.keys(destMarkers).forEach(function(n) {
-                var marker = destMarkers[n];
-                if (!marker) return;
-                var el = marker.getElement();
-                if (el) {
-                    var dot = el.querySelector('.custom-marker');
-                    if (dot) dot.classList.remove('active');
-                }
-                var tt = marker.getTooltip();
-                if (tt && tt.getElement()) {
-                    tt.getElement().classList.remove('active-label');
-                }
-            });
-
-            // Highlight selected destination pin & label
-            if (destMarkers[destName]) {
-                var activeMarker = destMarkers[destName];
-                var el = activeMarker.getElement();
-                if (el) {
-                    var dot = el.querySelector('.custom-marker');
-                    if (dot) dot.classList.add('active');
-                }
-                var tt = activeMarker.getTooltip();
-                if (tt && tt.getElement()) {
-                    tt.getElement().classList.add('active-label');
-                }
-            }
-
-            var route = null;
-            if (Array.isArray(customRoute) && customRoute.length > 0) {
-                route = customRoute;
-            } else if (window.ROUTE_CORRIDORS[destName]) {
-                route = window.ROUTE_CORRIDORS[destName];
-            } else {
-                route = ['Ormoc City', destName];
-            }
-
-            var pathPoints = [];
-            var validNames = [];
-            route.forEach(function(n) {
-                var loc = locations[n];
-                if (loc) {
-                    pathPoints.push([loc.lat, loc.lng]);
-                    validNames.push(n);
-                }
-            });
-
-            if (pathPoints.length < 2) return;
-
-            var polyline = L.polyline(pathPoints, {
-                color: '#FF6B00',
-                weight: 5,
-                opacity: 0.92,
-                lineJoin: 'round'
-            }).addTo(routeLayer);
-
-            validNames.forEach(function(name, idx) {
-                var loc = locations[name];
-                var cls = 'waypoint-dot';
-                if (idx === 0) cls += ' start';
-                else if (idx === validNames.length - 1) cls += ' end';
-                var dotIcon = L.divIcon({
-                    className: '',
-                    html: '<div class="' + cls + '"></div>',
-                    iconSize: [11, 11],
-                    iconAnchor: [5.5, 5.5]
-                });
-                L.marker([loc.lat, loc.lng], {icon: dotIcon, interactive: false})
-                    .addTo(routeLayer);
-            });
-
-            lastBounds = polyline.getBounds();
-            map.fitBounds(lastBounds, {padding: [55, 55], animate: false});
-        }
-
-        function previewCustomRoute(routeArray) {
-            if (!Array.isArray(routeArray) || routeArray.length === 0) return;
-            var dest = routeArray[routeArray.length - 1];
-            updateRoute(dest, null, routeArray);
-        }
-
-        window.ROUTE_CORRIDORS = {
-            "Maasin City":   ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato","Matalom","Maasin City"],
-            "Matalom":       ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato","Matalom"],
-            "Bato":          ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato"],
-            "Hilongos":      ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos"],
-            "Hindang":       ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang"],
-            "Inopacan":      ["Ormoc City","Albuera","Baybay City","Inopacan"],
-            "Baybay City":   ["Ormoc City","Albuera","Baybay City"],
-            "Albuera":       ["Ormoc City","Albuera"],
-            "Tacloban City": ["Ormoc City","Kananga","Capoocan","Carigara","Tunga","Jaro","Alangalang","Santa Fe","Palo","Tacloban City"],
-            "Palo":          ["Ormoc City","Kananga","Capoocan","Carigara","Tunga","Jaro","Alangalang","Santa Fe","Palo"],
-            "Tanauan":       ["Ormoc City","Kananga","Capoocan","Carigara","Tunga","Jaro","Alangalang","Santa Fe","Palo","Tanauan"],
-            "Naval":         ["Ormoc City","Kananga","Capoocan","Leyte","Biliran","Naval"],
-            "Palompon":      ["Ormoc City","Merida","Isabel","Palompon"],
-            "Sogod":         ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato","Bontoc","Sogod"],
-            "Sogod (So. Leyte)": ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato","Bontoc","Sogod"],
-            "Libagon":       ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato","Bontoc","Sogod","Libagon"],
-            "Saint Bernard": ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato","Bontoc","Sogod","Libagon","Saint Bernard"],
-            "San Juan (So. Leyte)": ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato","Bontoc","Sogod","Libagon","Saint Bernard","San Juan (So. Leyte)"],
-            "Hinundayan":    ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato","Bontoc","Sogod","Libagon","Saint Bernard","San Juan (So. Leyte)","Hinundayan"],
-            "Hinunangan":    ["Ormoc City","Albuera","Baybay City","Inopacan","Hindang","Hilongos","Bato","Bontoc","Sogod","Libagon","Saint Bernard","San Juan (So. Leyte)","Hinundayan","Hinunangan"]
-        };
-
-        buildMarkers();
-        window.updateRoute = updateRoute;
-        window.previewCustomRoute = previewCustomRoute;
-        window.syncMapSize = syncMapSize;
-    </script>
+      if (pendingCall) {
+        const fn = pendingCall;
+        pendingCall = null;
+        fn();
+      } else {
+        drawRoute(activeRoute, activeWaypointPath, highlightedStop);
+      }
+    });
+  </script>
 </body>
 </html>

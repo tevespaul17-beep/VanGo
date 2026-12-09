@@ -10,6 +10,7 @@ public class AnimatedSeatButton extends JButton {
     private final int seatNumber;
     private final boolean isJumpSeat;
     private final boolean isFrontSeat;
+    private final boolean isDriverSeat;
     private final boolean isBooked;
     private boolean isSelected = false;
     private boolean isHovered = false;
@@ -17,25 +18,30 @@ public class AnimatedSeatButton extends JButton {
     private Timer animTimer;
 
     public AnimatedSeatButton(int seatNumber, boolean isJumpSeat, boolean isBooked, Runnable onToggle) {
-        this(seatNumber, isJumpSeat, false, isBooked, onToggle);
+        this(seatNumber, isJumpSeat, false, false, isBooked, onToggle);
     }
 
     public AnimatedSeatButton(int seatNumber, boolean isJumpSeat, boolean isFrontSeat, boolean isBooked, Runnable onToggle) {
+        this(seatNumber, isJumpSeat, isFrontSeat, false, isBooked, onToggle);
+    }
+
+    public AnimatedSeatButton(int seatNumber, boolean isJumpSeat, boolean isFrontSeat, boolean isDriverSeat, boolean isBooked, Runnable onToggle) {
         this.seatNumber = seatNumber;
         this.isJumpSeat = isJumpSeat;
         this.isFrontSeat = isFrontSeat;
+        this.isDriverSeat = isDriverSeat;
         this.isBooked = isBooked;
 
-        setText(String.valueOf(seatNumber));
-        setFont(VanGoTheme.font(15, Font.BOLD));
+        setText(isDriverSeat ? "DRIVER" : String.valueOf(seatNumber));
+        setFont(VanGoTheme.font(isDriverSeat ? 12 : 15, Font.BOLD));
         setFocusPainted(false);
         setBorderPainted(false);
         setContentAreaFilled(false);
         setOpaque(false);
-        setCursor(Cursor.getPredefinedCursor(isBooked ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
+        setCursor(Cursor.getPredefinedCursor((isBooked || isDriverSeat) ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
 
-        if (isBooked) {
-            setEnabled(false);
+        if (isBooked || isDriverSeat) {
+            setEnabled(!isDriverSeat && !isBooked);
         }
 
         animTimer = new Timer(16, e -> {
@@ -53,7 +59,7 @@ public class AnimatedSeatButton extends JButton {
         addMouseListener(new MouseAdapter() {
             @Override
             public void mouseEntered(MouseEvent e) {
-                if (!isBooked) {
+                if (!isBooked && !isDriverSeat) {
                     isHovered = true;
                     animTimer.start();
                 }
@@ -67,7 +73,7 @@ public class AnimatedSeatButton extends JButton {
 
             @Override
             public void mousePressed(MouseEvent e) {
-                if (!isBooked) {
+                if (!isBooked && !isDriverSeat) {
                     isSelected = !isSelected;
                     repaint();
                     if (onToggle != null) {
@@ -76,6 +82,14 @@ public class AnimatedSeatButton extends JButton {
                 }
             }
         });
+    }
+
+    /**
+     * Creates a non-bookable driver seat button whose overlay covers the full
+     * backrest + seat cushion cleanly with zero gap or overhang.
+     */
+    public static AnimatedSeatButton createDriverSeat() {
+        return new AnimatedSeatButton(0, false, true, true, false, null);
     }
 
     public boolean isSelected() {
@@ -101,10 +115,13 @@ public class AnimatedSeatButton extends JButton {
 
         Color fillColor;
         Color fgColor;
-        Color borderColor = isHovered && !isBooked ? VanGoTheme.ORANGE : new Color(0x1E293B);
-        float strokeW = (isHovered && !isBooked) ? (1.8f + hoverScale * 0.8f) : 1.8f;
+        Color borderColor = isHovered && !isBooked && !isDriverSeat ? VanGoTheme.ORANGE : new Color(0x1E293B);
+        float strokeW = (isHovered && !isBooked && !isDriverSeat) ? (1.8f + hoverScale * 0.8f) : 1.8f;
 
-        if (isBooked) {
+        if (isDriverSeat) {
+            fillColor = new Color(0x93, 0xC5, 0xFD);
+            fgColor = VanGoTheme.NAVY;
+        } else if (isBooked) {
             fillColor = VanGoTheme.DANGER;
             fgColor = Color.WHITE;
         } else if (isSelected) {
@@ -130,6 +147,41 @@ public class AnimatedSeatButton extends JButton {
             float totalH = bot - top;
             float backW = totalW * 0.38f;
             float fArc = Math.min(totalW * 0.22f, totalH * 0.25f);
+
+            if (isDriverSeat) {
+                // Single unified overlay covering both backrest and cushion flush
+                RoundRectangle2D fullDriverSeat = new RoundRectangle2D.Float(left, top, totalW, totalH, fArc, fArc);
+                g2.setColor(fillColor);
+                g2.fill(fullDriverSeat);
+
+                g2.setColor(borderColor);
+                g2.setStroke(new BasicStroke(strokeW, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(fullDriverSeat);
+
+                // Backrest / cushion divider & headrest detail inside the unified seat
+                float dividerX = left + backW;
+                g2.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawLine((int) dividerX, (int) (top + 3), (int) dividerX, (int) (bot - 3));
+
+                float hw = Math.max(8f, backW * 0.45f);
+                float hh = Math.max(12f, totalH * 0.36f);
+                float hx = left + (backW - hw) * 0.5f;
+                float hy = top + (totalH - hh) * 0.5f;
+                g2.draw(new RoundRectangle2D.Float(hx, hy, hw, hh, 5f, 5f));
+
+                float cushX = dividerX + 1f;
+                float cushW = Math.max(10f, right - cushX);
+                g2.setColor(fgColor);
+                g2.setFont(getFont());
+                FontMetrics fm = g2.getFontMetrics();
+                String txt = getText();
+                int textX = (int) (cushX + (cushW - fm.stringWidth(txt)) / 2f);
+                int textY = (int) (top + (totalH - fm.getHeight()) / 2f + fm.getAscent());
+                g2.drawString(txt, textX, textY);
+
+                g2.dispose();
+                return;
+            }
 
             // Left backrest cushion
             RoundRectangle2D backrest = new RoundRectangle2D.Float(left, top, backW, totalH, fArc, fArc);

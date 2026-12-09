@@ -282,21 +282,23 @@ public class VanBackgroundPanel extends JPanel {
     }
 
     private void drawFrontCabAndDriver(Graphics2D g2, boolean deluxe) {
-        double topY = deluxe ? 112 : 122;
-        double drvH = 142;
+        double botY = deluxe ? 576 : 564;
+        double drvH = 126;
+        double drvY = botY - drvH - 28; // Placed at the bottom front-cab slot aligned with Seat #2
+        double drvX = 1152;
+        double drvW = 218;
 
-        RoundRectangle2D drvBack = new RoundRectangle2D.Double(1152, topY, 92, drvH, 22, 22);
-        RoundRectangle2D drvSeat = new RoundRectangle2D.Double(1240, topY, 134, drvH, 22, 22);
-
+        RoundRectangle2D driverSeat = new RoundRectangle2D.Double(drvX, drvY, drvW, drvH, 24, 24);
         g2.setColor(FRONT_BLUE);
-        g2.fill(drvBack);
-        g2.fill(drvSeat);
-        g2.setColor(OUTLINE);
-        g2.setStroke(new BasicStroke(2.2f));
-        g2.draw(drvBack);
-        g2.draw(drvSeat);
+        g2.fill(driverSeat);
 
-        g2.draw(new RoundRectangle2D.Double(1166, topY + 38, 26, 64, 22, 22));
+        g2.setColor(OUTLINE);
+        g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g2.draw(driverSeat);
+
+        double backW = 64;
+        g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g2.draw(new Line2D.Double(drvX + backW, drvY + 10, drvX + backW, drvY + drvH - 10));
     }
 
     private void drawSideStepAndFittings(Graphics2D g2, boolean deluxe) {
