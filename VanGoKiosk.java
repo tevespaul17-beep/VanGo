@@ -7,6 +7,8 @@ import javafx.scene.web.WebView;
 import netscape.javascript.JSObject;
 
 import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.print.Printable;
 import java.awt.print.PrinterException;
@@ -121,6 +123,14 @@ public class VanGoKiosk extends JFrame {
         initUI();
         startAutoSyncTimer();
         applyInitialPortalMode(this.portalMode);
+    }
+
+    @Override
+    public void dispose() {
+        if (autoSyncTimer != null) {
+            autoSyncTimer.stop();
+        }
+        super.dispose();
     }
 
     private void startAutoSyncTimer() {
@@ -246,7 +256,15 @@ public class VanGoKiosk extends JFrame {
 
     private void initUI() {
         setTitle("VanGO — Terminal Wayfinding & Dispatch Kiosk");
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                if (autoSyncTimer != null) {
+                    autoSyncTimer.stop();
+                }
+            }
+        });
         setSize(1280, 920);
         setMinimumSize(new Dimension(1024, 780));
         setLocationRelativeTo(null);
@@ -1027,7 +1045,7 @@ public class VanGoKiosk extends JFrame {
 
     // ==================== STEP 1: DESTINATION & MAP VIEW ====================
 
-   private JPanel buildScheduleView() {
+    private JPanel buildScheduleView() {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
 
@@ -1102,7 +1120,7 @@ public class VanGoKiosk extends JFrame {
         });
         return root;
     }
-    
+
     private void renderScheduleCards() {
         scheduleListSidebar.removeAll();
 
@@ -1305,7 +1323,7 @@ public class VanGoKiosk extends JFrame {
             card.add(body, BorderLayout.CENTER);
             card.add(btn, BorderLayout.SOUTH);
 
-            int prefH = card.getPreferredSize().height + 24;
+            int prefH = card.getPreferredSize().height + 32;
             card.setPreferredSize(new Dimension(baseW, prefH));
             card.setMaximumSize(new Dimension(Integer.MAX_VALUE, prefH));
 
@@ -1326,19 +1344,22 @@ public class VanGoKiosk extends JFrame {
         scheduleListSidebar.revalidate();
         scheduleListSidebar.repaint();
     }
-```[cite: 19]
 
-Also, in `buildScheduleView()`, add a `ComponentAdapter` on `sidebarScroll.getViewport()` so dragging the split pane or resizing the window automatically re-renders the cards to fill the available sidebar width:
-
-```java
-        sidebarScroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
-            @Override
-            public void componentResized(java.awt.event.ComponentEvent e) {
-                if (scheduleListSidebar != null && scheduleListSidebar.getComponentCount() > 0) {
-                    renderScheduleCards();
-                }
+    private List<String> getSelectableStopsForSchedule(Schedule schedule) {
+        List<String> route = (schedule.getChosenRoute() != null && !schedule.getChosenRoute().isEmpty())
+                ? schedule.getChosenRoute()
+                : RouteCorridor.getCanonicalRoute(schedule.getDestination());
+        List<String> stops = new ArrayList<>();
+        for (String st : route) {
+            if (!st.equalsIgnoreCase("Ormoc City") && !stops.contains(st)) {
+                stops.add(st);
             }
-        });
+        }
+        if (stops.isEmpty()) {
+            stops.add(schedule.getDestination());
+        }
+        return stops;
+    }
 
     private void updateMapForCorridorAndWaypoint(String destination, String waypoint) {
         List<String> fullCorridor = RouteCorridor.getCanonicalRoute(destination);
@@ -1726,28 +1747,29 @@ Also, in `buildScheduleView()`, add a `ComponentAdapter` on `sidebarScroll.getVi
         List<VanBackgroundPanel.SeatSlot> slots =
                 VanBackgroundPanel.getSeatSlotsForModel(modelName, van.getCapacity());
 
-        VanBackgroundPanel.SeatSlot bottomSlot = null;
+        VanBackgroundPanel.SeatSlot seatOneSlot = null;
         for (VanBackgroundPanel.SeatSlot slot : slots) {
-            if (slot.seatNumber == 2) {
-                bottomSlot = slot;
+            if (slot.seatNumber == 1) {
+                seatOneSlot = slot;
                 break;
             }
         }
-        if (bottomSlot == null && !slots.isEmpty()) {
+        if (seatOneSlot == null && !slots.isEmpty()) {
             for (VanBackgroundPanel.SeatSlot slot : slots) {
-                if (slot.isFrontSeat && (bottomSlot == null || slot.cy > bottomSlot.cy)) {
-                    bottomSlot = slot;
+                if (slot.isFrontSeat && (seatOneSlot == null || slot.cy < seatOneSlot.cy)) {
+                    seatOneSlot = slot;
                 }
             }
         }
 
         DriverSeatOverlay driverSeat = new DriverSeatOverlay();
-        if (bottomSlot != null) {
-            vanBackgroundCanvas.setChildRelativeBounds(driverSeat, 0.788, bottomSlot.cy, 0.136, bottomSlot.h);
-        } else {
-            vanBackgroundCanvas.setChildRelativeBounds(driverSeat, 0.788, 0.625, 0.136, 0.165);
-        }
-        vanBackgroundCanvas.add(driverSeat);
+if (seatOneSlot != null) {
+    double driverCy = Math.max(0.24, seatOneSlot.cy - 0.190);
+    vanBackgroundCanvas.setChildRelativeBounds(driverSeat, seatOneSlot.cx, driverCy, 0.136, 0.182);
+} else {
+    vanBackgroundCanvas.setChildRelativeBounds(driverSeat, 0.788, 0.305, 0.136, 0.182);
+}
+vanBackgroundCanvas.add(driverSeat);
 
         for (VanBackgroundPanel.SeatSlot slot : slots) {
             if (slot.seatNumber < 1 || slot.seatNumber > van.getCapacity()) {

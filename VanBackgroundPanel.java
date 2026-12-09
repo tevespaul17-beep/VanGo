@@ -50,9 +50,8 @@ public class VanBackgroundPanel extends JPanel {
         }
     }
 
-    private static final Color BODY_FILL  = Color.WHITE;
-    private static final Color OUTLINE    = new Color(0x1E293B);
-    private static final Color FRONT_BLUE = new Color(0x93C5FD);
+    private static final Color BODY_FILL = Color.WHITE;
+    private static final Color OUTLINE   = new Color(0x1E293B);
 
     private String vanModel = "NISSAN NV350";
     private final Map<Component, RelativeBounds> childBounds = new HashMap<>();
@@ -225,7 +224,6 @@ public class VanBackgroundPanel extends JPanel {
         boolean hiace  = isHiaceCommuter(vanModel);
 
         drawExteriorHull(g2, deluxe, hiace);
-        drawFrontCabAndDriver(g2, deluxe);
         drawSideStepAndFittings(g2, deluxe);
 
         g2.dispose();
@@ -279,26 +277,6 @@ public class VanBackgroundPanel extends JPanel {
 
         g2.draw(new QuadCurve2D.Double(rearX + 42, topY + 34, rearX + 14, 330, rearX + 42, botY - 34));
         g2.draw(new RoundRectangle2D.Double(rearX - 24, 294, 18, 72, 5, 5));
-    }
-
-    private void drawFrontCabAndDriver(Graphics2D g2, boolean deluxe) {
-        double botY = deluxe ? 576 : 564;
-        double drvH = 126;
-        double drvY = botY - drvH - 28; // Placed at the bottom front-cab slot aligned with Seat #2
-        double drvX = 1152;
-        double drvW = 218;
-
-        RoundRectangle2D driverSeat = new RoundRectangle2D.Double(drvX, drvY, drvW, drvH, 24, 24);
-        g2.setColor(FRONT_BLUE);
-        g2.fill(driverSeat);
-
-        g2.setColor(OUTLINE);
-        g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g2.draw(driverSeat);
-
-        double backW = 64;
-        g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g2.draw(new Line2D.Double(drvX + backW, drvY + 10, drvX + backW, drvY + drvH - 10));
     }
 
     private void drawSideStepAndFittings(Graphics2D g2, boolean deluxe) {
