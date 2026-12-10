@@ -58,14 +58,15 @@ public class VanGoKiosk extends JFrame {
     private final PortalMode portalMode;
     private PortalMode activeLoginRole = PortalMode.ADMIN;
 
-    private List<Driver> drivers = new ArrayList<>();
-    private List<Van> vans = new ArrayList<>();
-    private List<Schedule> schedules = new ArrayList<>();
+    private final List<Driver> drivers = new ArrayList<>();
+    private final List<Van> vans = new ArrayList<>();
+    private final List<Schedule> schedules = new ArrayList<>();
     private Schedule selectedSchedule;
+    private String selectedPassengerRoute = "";
     private String selectedPassengerStop = "";
     private double selectedStopFare = 0.0;
     private final List<Integer> currentSelectedSeats = new ArrayList<>();
-    private final Map<String, Booking> bookingDatabase = new HashMap<>();
+    private final Map<String, Booking> bookingDatabase = new LinkedHashMap<>();
     private final Map<String, Double> stopFares = new LinkedHashMap<>();
 
     private final DriverQueue driverQueue = new DriverQueue();
@@ -75,10 +76,12 @@ public class VanGoKiosk extends JFrame {
     private JPanel mainContainer;
     private javax.swing.Timer autoSyncTimer;
 
+    private JComboBox<String> cbPassengerRouteFilter;
     private JPanel scheduleListSidebar;
     private RegionalMapCanvas regionalMapCanvas;
     private VanBackgroundPanel vanBackgroundCanvas;
     private JLabel lblSelectedSeatsText, lblTotalFareText;
+    private ClarityButton btnNextInQueueVan;
     private JLabel lblBreadcrumb;
 
     private JLabel lblWelcomeActiveRoutes, lblWelcomeBoardingCount, lblWelcomeSeatsOpen;
@@ -86,6 +89,10 @@ public class VanGoKiosk extends JFrame {
     private JLabel lblSumRef, lblSumDest, lblSumCorridor, lblSumTime, lblSumVan, lblSumDriver, lblSumSeats, lblSumTotal;
 
     private DefaultTableModel modelSchedules, modelVans, modelDrivers, modelQueue, modelDispatch, modelDispatchLog, modelStopFares;
+    private DefaultTableModel modelCounterBookings;
+    private JTable tableCounterBookings;
+    private JTextArea txtCounterReceipt;
+    private JTextField txtCounterFilter;
     private JComboBox<String> cbAdminQueueRouteFilter;
 
     private JLabel lblLoginRoleBadge;
@@ -130,15 +137,30 @@ public class VanGoKiosk extends JFrame {
         if (autoSyncTimer != null) {
             autoSyncTimer.stop();
         }
+        if (regionalMapCanvas != null) {
+            regionalMapCanvas.disposeMap();
+        }
         super.dispose();
+    }
+
+    private boolean hasOpenModalDialog() {
+        for (Window w : Window.getWindows()) {
+            if (w instanceof JDialog && w.isShowing() && ((JDialog) w).isModal()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void startAutoSyncTimer() {
         autoSyncTimer = new javax.swing.Timer(AUTO_SYNC_INTERVAL_MS, e -> {
-            if (!isDisplayable() || !isShowing()) {
+            if (!isDisplayable() || !isShowing() || hasOpenModalDialog()) {
                 return;
             }
             if (txtPortalPassword != null && txtPortalPassword.isFocusOwner()) {
+                return;
+            }
+            if (txtCounterFilter != null && txtCounterFilter.isFocusOwner()) {
                 return;
             }
             syncFromDatabaseQuietly();
@@ -161,10 +183,36 @@ public class VanGoKiosk extends JFrame {
             refreshDriverLoginDropdown();
         }
         normalizeScheduleCorridors();
+        normalizeBookingStatuses();
+    }
+
+    private String normalizeBookingStatusValue(String rawStatus) {
+        if (rawStatus == null || rawStatus.isBlank()) {
+            return "UNCONFIRMED";
+        }
+        String upper = rawStatus.trim().toUpperCase(Locale.ROOT);
+        if (upper.startsWith("UNCONFIRMED") || upper.startsWith("UNPAID")) {
+            return "UNCONFIRMED";
+        }
+        if (upper.startsWith("CONFIRMED") || upper.startsWith("PAID")) {
+            return "CONFIRMED";
+        }
+        return "UNCONFIRMED";
+    }
+
+    private void normalizeBookingStatuses() {
+        for (Booking b : bookingDatabase.values()) {
+            if (b != null) {
+                b.setStatus(normalizeBookingStatusValue(b.getStatus()));
+            }
+        }
     }
 
     private void normalizeScheduleCorridors() {
         for (Schedule s : schedules) {
+            if (s == null) {
+                continue;
+            }
             List<String> canonical = RouteCorridor.getCanonicalRoute(s.getDestination());
             if (s.getChosenRoute() == null || s.getChosenRoute().isEmpty()
                     || "Sogod (So. Leyte)".equalsIgnoreCase(s.getDestination())
@@ -176,12 +224,12 @@ public class VanGoKiosk extends JFrame {
 
     private void refreshActiveViewData() {
         refreshWelcomeMetrics();
-        refreshAdminTables();
+        refreshAdminTablesPreservingSelection();
         if (loggedInDriver != null) {
             Driver refreshed = findDriverById(loggedInDriver.getId());
             if (refreshed != null) {
                 loggedInDriver = refreshed;
-                renderDriverDashboard();
+                refreshDriverRouteQueueTable();
             }
         }
     }
@@ -231,27 +279,178 @@ public class VanGoKiosk extends JFrame {
             String key = entry.getKey().trim();
             String normalizedKey = key.replace(" (So. Leyte)", "").trim();
             if (key.equalsIgnoreCase(target) || normalizedKey.equalsIgnoreCase(normalizedTarget)) {
-                return entry.getValue();
+                return entry.getValue() != null ? entry.getValue() : 0.0;
             }
         }
         return 0.0;
     }
 
     private String qKey(String dest, Van v) {
-        return dest + "|" + v.getId();
+        String safeDest = (dest != null) ? dest.trim().toUpperCase(Locale.ROOT) : "";
+        String safeVanId = (v != null && v.getId() != null) ? v.getId().trim() : "";
+        return safeDest + "|" + safeVanId;
     }
 
     private String getQueueDate(String dest, Van v) {
-        return queueDates.computeIfAbsent(qKey(dest, v),
-                k -> LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE));
+        String key = qKey(dest, v);
+        String existing = queueDates.get(key);
+        if (existing != null && !existing.isBlank()) {
+            return existing;
+        }
+        if (dest != null && v != null) {
+            for (Map.Entry<String, String> entry : queueDates.entrySet()) {
+                if (entry.getKey().equalsIgnoreCase(dest + "|" + v.getId())) {
+                    return entry.getValue();
+                }
+            }
+        }
+        String today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE);
+        queueDates.put(key, today);
+        return today;
     }
 
     private void setQueueDate(String dest, Van v, String dateStr) {
-        queueDates.put(qKey(dest, v), dateStr);
+        if (dest == null || v == null || dateStr == null) {
+            return;
+        }
+        removeQueueDate(dest, v);
+        queueDates.put(qKey(dest, v), dateStr.trim());
     }
 
     private void removeQueueDate(String dest, Van v) {
-        queueDates.remove(qKey(dest, v));
+        if (dest == null || v == null) {
+            return;
+        }
+        String exact = qKey(dest, v);
+        queueDates.remove(exact);
+        String legacy = dest + "|" + v.getId();
+        queueDates.entrySet().removeIf(e -> e.getKey().equalsIgnoreCase(legacy));
+    }
+
+    private String nextSequentialId(String prefix, List<String> existingIds) {
+        int maxNum = 0;
+        for (String id : existingIds) {
+            if (id == null) {
+                continue;
+            }
+            String upper = id.trim().toUpperCase(Locale.ROOT);
+            if (upper.startsWith(prefix.toUpperCase(Locale.ROOT))) {
+                String digits = upper.substring(prefix.length()).replaceAll("\\D+", "");
+                if (!digits.isEmpty()) {
+                    try {
+                        maxNum = Math.max(maxNum, Integer.parseInt(digits));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        }
+        int width = "SCH".equalsIgnoreCase(prefix) ? 3 : 2;
+        return String.format(Locale.ROOT, "%s%0" + width + "d", prefix.toUpperCase(Locale.ROOT), maxNum + 1);
+    }
+
+    private String safeVanModel(Van v) {
+        return (v != null && v.getModel() != null) ? v.getModel() : "Unknown Van";
+    }
+
+    private String safeVanPlate(Van v) {
+        return (v != null && v.getPlateNumber() != null) ? v.getPlateNumber() : "N/A";
+    }
+
+    private String safeDriverName(Van v) {
+        return (v != null && v.getDriver() != null && v.getDriver().getName() != null)
+                ? v.getDriver().getName()
+                : "Unassigned";
+    }
+
+    private boolean containsIgnoreCase(List<String> list, String target) {
+        if (list == null || target == null) {
+            return false;
+        }
+        for (String item : list) {
+            if (item != null && item.equalsIgnoreCase(target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<String> getAvailablePassengerRoutes() {
+        List<String> routes = new ArrayList<>();
+        for (Schedule s : schedules) {
+            if (!s.isDispatched() && s.getDestination() != null && !s.getDestination().isBlank()) {
+                if (!containsIgnoreCase(routes, s.getDestination().trim())) {
+                    routes.add(s.getDestination().trim());
+                }
+            }
+        }
+        for (String known : RouteCorridor.getKnownDestinations()) {
+            if (known != null && !known.isBlank() && !containsIgnoreCase(routes, known.trim())) {
+                routes.add(known.trim());
+            }
+        }
+        return routes;
+    }
+
+    private Schedule findNextInQueueSchedule(Schedule current) {
+        if (current == null || current.getDestination() == null || current.getVan() == null) {
+            return null;
+        }
+        String dest = current.getDestination().trim();
+        List<Van> q = driverQueue.getQueue(dest);
+        if (q == null || q.isEmpty()) {
+            return null;
+        }
+
+        int currentIdx = -1;
+        for (int i = 0; i < q.size(); i++) {
+            Van v = q.get(i);
+            if (v != null && v.getId() != null && v.getId().equalsIgnoreCase(current.getVan().getId())) {
+                currentIdx = i;
+                break;
+            }
+        }
+        if (currentIdx < 0) {
+            return null;
+        }
+
+        for (int i = currentIdx + 1; i < q.size(); i++) {
+            Van candidateVan = q.get(i);
+            if (candidateVan == null || candidateVan.getId() == null) {
+                continue;
+            }
+            for (Schedule s : schedules) {
+                if (!s.isDispatched()
+                        && s.getDestination() != null
+                        && s.getDestination().equalsIgnoreCase(dest)
+                        && s.getVan() != null
+                        && s.getVan().getId() != null
+                        && s.getVan().getId().equalsIgnoreCase(candidateVan.getId())) {
+                    return s;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void updateNextInQueueButtonState() {
+        if (btnNextInQueueVan == null) {
+            return;
+        }
+        Schedule nextSch = findNextInQueueSchedule(selectedSchedule);
+        if (nextSch != null && nextSch.getVan() != null) {
+            int pos = driverQueue.positionOf(nextSch.getDestination(), nextSch.getVan());
+            String posLabel = pos > 0 ? ("Queue #" + pos) : "Next Van";
+            btnNextInQueueVan.setText("Next in Queue (" + posLabel + ")  →");
+            btnNextInQueueVan.setBaseBackground(BRAND_NAVY);
+            btnNextInQueueVan.setForeground(Color.WHITE);
+            btnNextInQueueVan.setEnabled(true);
+        } else {
+            btnNextInQueueVan.setText("No Next Van in Queue");
+            btnNextInQueueVan.setBaseBackground(TEXT_MUTED);
+            btnNextInQueueVan.setForeground(Color.WHITE);
+            btnNextInQueueVan.setEnabled(false);
+        }
+        btnNextInQueueVan.repaint();
     }
 
     private void initUI() {
@@ -289,14 +488,46 @@ public class VanGoKiosk extends JFrame {
     }
 
     private void openScheduleView() {
+        openScheduleView(false);
+    }
+
+    private void openScheduleView(boolean resetToAll) {
         syncFromDatabaseQuietly();
+        refreshPassengerRouteDropdown(resetToAll);
         renderScheduleCards();
         cardLayout.show(mainContainer, "SCHEDULE");
+
         if (regionalMapCanvas != null) {
             SwingUtilities.invokeLater(() -> {
-                renderScheduleCards();
+                updateMapForCorridorAndWaypoint(selectedPassengerRoute, selectedWaypoint);
                 regionalMapCanvas.refreshMapLayout();
             });
+        }
+    }
+
+    private void refreshPassengerRouteDropdown(boolean resetToAll) {
+        if (cbPassengerRouteFilter == null) {
+            return;
+        }
+        List<String> routes = getAvailablePassengerRoutes();
+        DefaultComboBoxModel<String> model = new DefaultComboBoxModel<>();
+        model.addElement("All Routes");
+        for (String r : routes) {
+            model.addElement(r);
+        }
+        cbPassengerRouteFilter.setModel(model);
+
+        if (resetToAll || selectedPassengerRoute == null || selectedPassengerRoute.isBlank()
+                || !containsIgnoreCase(routes, selectedPassengerRoute)) {
+            selectedPassengerRoute = "";
+            cbPassengerRouteFilter.setSelectedIndex(0);
+        } else {
+            for (int i = 1; i < model.getSize(); i++) {
+                if (model.getElementAt(i).equalsIgnoreCase(selectedPassengerRoute)) {
+                    cbPassengerRouteFilter.setSelectedIndex(i);
+                    break;
+                }
+            }
         }
     }
 
@@ -434,6 +665,7 @@ public class VanGoKiosk extends JFrame {
     private void showReceiptAndAutoPrint(Booking booking, String stopName, double unitFare, String fullNotice) {
         String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         int seatCount = booking.getSelectedSeats().size();
+        String effectiveStop = (stopName != null && !stopName.isBlank()) ? stopName : booking.getDropOffStop();
         String receiptText =
                 "============================================\n"
                 + "           VANGO EXPRESS TERMINAL\n"
@@ -443,16 +675,16 @@ public class VanGoKiosk extends JFrame {
                 + "Issued At    : " + timestamp + "\n"
                 + "Origin       : Ormoc City Terminal\n"
                 + "Route Van    : Ormoc City -> " + booking.getSchedule().getDestination() + "\n"
-                + "Drop-Off     : " + stopName + "\n"
+                + "Drop-Off     : " + effectiveStop + "\n"
                 + "Corridor     : " + RouteCorridor.breadcrumb(booking.getSchedule().getChosenRoute()) + "\n"
-                + "Vehicle      : " + booking.getSchedule().getVan().getModel()
-                + " (" + booking.getSchedule().getVan().getPlateNumber() + ")\n"
-                + "Driver       : " + booking.getSchedule().getVan().getDriver().getName() + "\n"
+                + "Vehicle      : " + safeVanModel(booking.getSchedule().getVan())
+                + " (" + safeVanPlate(booking.getSchedule().getVan()) + ")\n"
+                + "Driver       : " + safeDriverName(booking.getSchedule().getVan()) + "\n"
                 + "Seats (" + seatCount + ")    : " + booking.getSelectedSeats() + "\n"
                 + "Fare / Seat  : P" + String.format("%.2f", unitFare) + "\n"
                 + "--------------------------------------------\n"
-                + "TOTAL DUE    : P" + String.format("%.2f", booking.getTotalAmount()) + "\n"
-                + "PAYMENT      : " + booking.getStatus() + "\n"
+                + "TOTAL FARE   : P" + String.format("%.2f", booking.getTotalAmount()) + "\n"
+                + "STATUS       : " + booking.getStatus() + "\n"
                 + "============================================\n"
                 + "Present this boarding pass at the counter."
                 + fullNotice;
@@ -671,6 +903,11 @@ public class VanGoKiosk extends JFrame {
             ClarityButton btnHome = new ClarityButton("← Start Over", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 13);
             btnHome.setPreferredSize(new Dimension(136, 40));
             btnHome.addActionListener(e -> {
+                selectedSchedule = null;
+                selectedPassengerRoute = "";
+                selectedPassengerStop = "";
+                selectedStopFare = 0.0;
+                currentSelectedSeats.clear();
                 syncFromDatabaseQuietly();
                 refreshWelcomeMetrics();
                 cardLayout.show(mainContainer, "WELCOME");
@@ -834,7 +1071,7 @@ public class VanGoKiosk extends JFrame {
 
         JLabel lblSubtitle = new JLabel(
                 "<html><div style='text-align:center; width:560px; line-height:1.5;'>"
-                + "Board the <b>#1 queued van</b> on your route with live route map previews. "
+                + "Browse queued vans with live route map previews and select your destination route on the next page. "
                 + "No fixed waiting clock — vans depart when seats are filled."
                 + "</div></html>");
         lblSubtitle.setFont(VanGoTheme.font(15, Font.PLAIN));
@@ -846,7 +1083,7 @@ public class VanGoKiosk extends JFrame {
         stepsStrip.setAlignmentX(Component.CENTER_ALIGNMENT);
         stepsStrip.setMaximumSize(new Dimension(660, 40));
 
-        stepsStrip.add(createStepChip("1", "Select Stop & Route"));
+        stepsStrip.add(createStepChip("1", "Pick Route & Stop"));
         stepsStrip.add(createArrowLabel());
         stepsStrip.add(createStepChip("2", "Pick Van Seat"));
         stepsStrip.add(createArrowLabel());
@@ -856,7 +1093,7 @@ public class VanGoKiosk extends JFrame {
         btnStart.setPreferredSize(new Dimension(380, 60));
         btnStart.setMaximumSize(new Dimension(380, 60));
         btnStart.setAlignmentX(Component.CENTER_ALIGNMENT);
-        btnStart.addActionListener(e -> openScheduleView());
+        btnStart.addActionListener(e -> openScheduleView(true));
 
         heroCard.add(logoFrame);
         heroCard.add(Box.createRigidArea(new Dimension(0, 14)));
@@ -1024,7 +1261,9 @@ public class VanGoKiosk extends JFrame {
 
         for (Schedule s : schedules) {
             if (!s.isDispatched()) {
-                activeDests.add(s.getDestination());
+                if (s.getDestination() != null) {
+                    activeDests.add(s.getDestination().trim().toUpperCase(Locale.ROOT));
+                }
                 if (driverQueue.positionOf(s.getDestination(), s.getVan()) == 1) {
                     boardingVans++;
                     openSeats += Math.max(0, s.getCapacity() - s.getBookedCount());
@@ -1049,11 +1288,42 @@ public class VanGoKiosk extends JFrame {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
 
-        root.add(createStatusHeader("Step 1 of 3", "Select Destination & Live Route Map", true), BorderLayout.NORTH);
+        root.add(createStatusHeader("Step 1 of 3", "Queued Vans & Live Route Map", true), BorderLayout.NORTH);
 
         JPanel mainContent = new JPanel(new BorderLayout());
         mainContent.setBorder(new EmptyBorder(16, 20, 16, 20));
         mainContent.setOpaque(false);
+
+        JPanel sidebarColumn = new JPanel(new BorderLayout(0, 10));
+        sidebarColumn.setOpaque(false);
+        sidebarColumn.setMinimumSize(new Dimension(380, 0));
+        sidebarColumn.setPreferredSize(new Dimension(490, 0));
+
+        JPanel routeToolbar = VanGoModernUI.createRoundedCard(14, 12);
+        routeToolbar.setLayout(new BorderLayout(10, 0));
+
+        JLabel lblRouteFilter = new JLabel("Destination Route:");
+        lblRouteFilter.setFont(VanGoTheme.font(13, Font.BOLD));
+        lblRouteFilter.setForeground(BRAND_NAVY);
+
+        cbPassengerRouteFilter = new JComboBox<>(new String[]{"All Routes"});
+        VanGoModernUI.styleComboBox(cbPassengerRouteFilter);
+        cbPassengerRouteFilter.setPreferredSize(new Dimension(240, 38));
+        cbPassengerRouteFilter.addActionListener(e -> {
+            String picked = (String) cbPassengerRouteFilter.getSelectedItem();
+            if (picked == null || "All Routes".equalsIgnoreCase(picked)) {
+                selectedPassengerRoute = "";
+            } else {
+                selectedPassengerRoute = picked;
+                selectedWaypoint = picked;
+                activeMapDestination = picked;
+                updateMapForCorridorAndWaypoint(picked, picked);
+            }
+            renderScheduleCards();
+        });
+
+        routeToolbar.add(lblRouteFilter, BorderLayout.WEST);
+        routeToolbar.add(cbPassengerRouteFilter, BorderLayout.CENTER);
 
         scheduleListSidebar = new JPanel();
         scheduleListSidebar.setLayout(new BoxLayout(scheduleListSidebar, BoxLayout.Y_AXIS));
@@ -1061,8 +1331,6 @@ public class VanGoKiosk extends JFrame {
         scheduleListSidebar.setBorder(new EmptyBorder(0, 0, 0, 6));
 
         JScrollPane sidebarScroll = new JScrollPane(scheduleListSidebar);
-        sidebarScroll.setMinimumSize(new Dimension(380, 0));
-        sidebarScroll.setPreferredSize(new Dimension(490, 0));
         sidebarScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         sidebarScroll.setBorder(null);
         sidebarScroll.getViewport().setBackground(BG_CANVAS);
@@ -1075,6 +1343,9 @@ public class VanGoKiosk extends JFrame {
                 }
             }
         });
+
+        sidebarColumn.add(routeToolbar, BorderLayout.NORTH);
+        sidebarColumn.add(sidebarScroll, BorderLayout.CENTER);
 
         JPanel mapWrapper = createClarityCard();
         mapWrapper.setLayout(new BorderLayout(0, 8));
@@ -1103,7 +1374,7 @@ public class VanGoKiosk extends JFrame {
         mapWrapper.add(mapHeader, BorderLayout.NORTH);
         mapWrapper.add(regionalMapCanvas, BorderLayout.CENTER);
 
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sidebarScroll, mapWrapper);
+        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sidebarColumn, mapWrapper);
         splitPane.setResizeWeight(0.45);
         splitPane.setDividerSize(12);
         splitPane.setBorder(null);
@@ -1126,9 +1397,17 @@ public class VanGoKiosk extends JFrame {
 
         List<Schedule> visible = new ArrayList<>();
         for (Schedule s : schedules) {
-            if (!s.isDispatched()) {
-                visible.add(s);
+            if (s.isDispatched()) {
+                continue;
             }
+            if (selectedPassengerRoute != null && !selectedPassengerRoute.isBlank()) {
+                boolean matchesDest = s.getDestination() != null
+                        && s.getDestination().equalsIgnoreCase(selectedPassengerRoute.trim());
+                if (!matchesDest) {
+                    continue;
+                }
+            }
+            visible.add(s);
         }
 
         visible.sort((a, b) -> {
@@ -1148,12 +1427,23 @@ public class VanGoKiosk extends JFrame {
         });
 
         if (visible.isEmpty()) {
-            JLabel empty = new JLabel("No vans queued for boarding right now.");
+            String routeLabel = (selectedPassengerRoute != null && !selectedPassengerRoute.isBlank())
+                    ? selectedPassengerRoute
+                    : "this route";
+            JLabel empty = new JLabel("No vans currently queued for " + routeLabel + ".");
             empty.setFont(VanGoTheme.body());
             empty.setForeground(TEXT_MUTED);
             empty.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+            ClarityButton btnPickOther = new ClarityButton("Show All Routes", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 13);
+            btnPickOther.setMaximumSize(new Dimension(220, 40));
+            btnPickOther.setAlignmentX(Component.LEFT_ALIGNMENT);
+            btnPickOther.addActionListener(e -> openScheduleView(true));
+
             scheduleListSidebar.add(Box.createRigidArea(new Dimension(0, 20)));
             scheduleListSidebar.add(empty);
+            scheduleListSidebar.add(Box.createRigidArea(new Dimension(0, 12)));
+            scheduleListSidebar.add(btnPickOther);
             scheduleListSidebar.revalidate();
             scheduleListSidebar.repaint();
             return;
@@ -1217,8 +1507,8 @@ public class VanGoKiosk extends JFrame {
 
             createClarityDetailRow(body, "Queue Date", getQueueDate(s.getDestination(), s.getVan()));
             createClarityDetailRow(body, "Dispatch Rule", s.getDepartureTime());
-            createClarityDetailRow(body, "Vehicle", s.getVan().getModel() + " (" + s.getVan().getPlateNumber() + ")");
-            createClarityDetailRow(body, "Driver", s.getVan().getDriver().getName());
+            createClarityDetailRow(body, "Vehicle", safeVanModel(s.getVan()) + " (" + safeVanPlate(s.getVan()) + ")");
+            createClarityDetailRow(body, "Driver", safeDriverName(s.getVan()));
             createClarityDetailRow(body, "Passenger Load", s.getBookedCount() + " / " + s.getCapacity() + " seats");
 
             StringBuilder stopsChain = new StringBuilder();
@@ -1302,7 +1592,7 @@ public class VanGoKiosk extends JFrame {
                             "Route Van: Ormoc City → " + s.getDestination() + " (Queue #1)\n"
                             + "Your Drop-Off Stop: " + chosenDropOff + "\n"
                             + "Fare per Seat: ₱" + String.format("%.2f", computedStopFare) + "\n"
-                            + "Vehicle: " + s.getVan().getModel() + " (" + s.getVan().getPlateNumber() + ")\n\n"
+                            + "Vehicle: " + safeVanModel(s.getVan()) + " (" + safeVanPlate(s.getVan()) + ")\n\n"
                             + "Proceed to seat selection?",
                             "Proceed to Seats",
                             "Cancel"
@@ -1378,7 +1668,8 @@ public class VanGoKiosk extends JFrame {
         private WebEngine webEngine;
         private JSObject bridge;
         private final JavaBridge javaBridge = new JavaBridge();
-        private boolean isInitialized = false;
+        private volatile boolean isInitialized = false;
+        private volatile boolean isDisposed = false;
         private String pendingDest = "";
         private String pendingWaypoint = "";
         private List<String> pendingCorridor = null;
@@ -1398,6 +1689,9 @@ public class VanGoKiosk extends JFrame {
             });
 
             Platform.runLater(() -> {
+                if (isDisposed) {
+                    return;
+                }
                 WebView webView = new WebView();
                 webEngine = webView.getEngine();
                 setScene(new Scene(webView));
@@ -1411,6 +1705,9 @@ public class VanGoKiosk extends JFrame {
                 });
 
                 webEngine.getLoadWorker().stateProperty().addListener((obs, oldState, newState) -> {
+                    if (isDisposed) {
+                        return;
+                    }
                     if (newState == Worker.State.FAILED) {
                         Throwable err = webEngine.getLoadWorker().getException();
                         if (err != null) {
@@ -1418,8 +1715,9 @@ public class VanGoKiosk extends JFrame {
                         }
                     } else if (newState == Worker.State.SUCCEEDED) {
                         try {
-                            bridge = (JSObject) webEngine.executeScript("window");
-                            if (bridge != null) {
+                            Object winObj = webEngine.executeScript("window");
+                            if (winObj instanceof JSObject) {
+                                bridge = (JSObject) winObj;
                                 bridge.setMember("javaBridge", javaBridge);
                             }
                         } catch (Exception ex) {
@@ -1454,17 +1752,33 @@ public class VanGoKiosk extends JFrame {
             });
         }
 
+        public void disposeMap() {
+            isDisposed = true;
+            isInitialized = false;
+            Platform.runLater(() -> {
+                if (webEngine != null) {
+                    try {
+                        webEngine.getLoadWorker().cancel();
+                        webEngine.load(null);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
         public class JavaBridge {
 
             public void onDestinationPicked(String name) {
-                if (name == null || name.trim().isEmpty()
+                if (isDisposed || name == null || name.trim().isEmpty()
                         || name.equalsIgnoreCase("Ormoc City")
                         || name.equalsIgnoreCase("Ormoc")) {
                     return;
                 }
                 SwingUtilities.invokeLater(() -> {
+                    selectedPassengerRoute = name;
                     activeMapDestination = name;
                     selectedWaypoint = name;
+                    refreshPassengerRouteDropdown(false);
                     renderScheduleCards();
                     updateMapForCorridorAndWaypoint(name, name);
                 });
@@ -1475,13 +1789,13 @@ public class VanGoKiosk extends JFrame {
             pendingDest = dest;
             pendingWaypoint = (waypoint != null && !waypoint.equalsIgnoreCase("Ormoc City")) ? waypoint : "";
             pendingCorridor = RouteCorridor.getCanonicalRoute(dest);
-            if (isInitialized) {
+            if (isInitialized && !isDisposed) {
                 applyCorridorAndWaypoint(pendingDest, pendingWaypoint, pendingCorridor);
             }
         }
 
         public void refreshMapLayout() {
-            if (!isInitialized) {
+            if (!isInitialized || isDisposed) {
                 return;
             }
             runJs("if (window.syncMapSize) { window.syncMapSize(); } else if (typeof map !== 'undefined' && map.invalidateSize) { map.invalidateSize(); }");
@@ -1529,8 +1843,11 @@ public class VanGoKiosk extends JFrame {
         }
 
         private void runJs(String script) {
+            if (isDisposed) {
+                return;
+            }
             Platform.runLater(() -> {
-                if (webEngine == null || webEngine.getLoadWorker().getState() != Worker.State.SUCCEEDED) {
+                if (isDisposed || webEngine == null || webEngine.getLoadWorker().getState() != Worker.State.SUCCEEDED) {
                     return;
                 }
                 try {
@@ -1624,15 +1941,32 @@ public class VanGoKiosk extends JFrame {
         infoText.add(Box.createRigidArea(new Dimension(0, 4)));
         infoText.add(lblTotalFareText);
 
-        JPanel actionBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 0));
+        JPanel actionBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         actionBtns.setOpaque(false);
 
         ClarityButton btnBack = new ClarityButton("← Go Back", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 14);
-        btnBack.setPreferredSize(new Dimension(145, 48));
-        btnBack.addActionListener(e -> openScheduleView());
+        btnBack.setPreferredSize(new Dimension(135, 48));
+        btnBack.addActionListener(e -> openScheduleView(false));
+
+        btnNextInQueueVan = new ClarityButton("No Next Van in Queue", TEXT_MUTED, Color.WHITE, BORDER_NEUTRAL, 13);
+        btnNextInQueueVan.setPreferredSize(new Dimension(215, 48));
+        btnNextInQueueVan.setEnabled(false);
+        btnNextInQueueVan.addActionListener(e -> {
+            syncFromDatabaseQuietly();
+            Schedule nextSch = findNextInQueueSchedule(selectedSchedule);
+            if (nextSch == null) {
+                updateNextInQueueButtonState();
+                return;
+            }
+            selectedSchedule = nextSch;
+            if (selectedPassengerStop != null && !selectedPassengerStop.isBlank()) {
+                selectedStopFare = getFareForStop(selectedPassengerStop);
+            }
+            renderSeatGrid();
+        });
 
         ClarityButton btnProceed = new ClarityButton("Proceed to Confirm  →", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 14);
-        btnProceed.setPreferredSize(new Dimension(215, 48));
+        btnProceed.setPreferredSize(new Dimension(205, 48));
         btnProceed.addActionListener(e -> {
             if (currentSelectedSeats.isEmpty()) {
                 showAutoWarn("Seat Selection Required", "Please select at least one seat on the van diagram before continuing.");
@@ -1643,6 +1977,7 @@ public class VanGoKiosk extends JFrame {
         });
 
         actionBtns.add(btnBack);
+        actionBtns.add(btnNextInQueueVan);
         actionBtns.add(btnProceed);
 
         bottomBar.add(infoText, BorderLayout.CENTER);
@@ -1733,6 +2068,7 @@ public class VanGoKiosk extends JFrame {
         vanBackgroundCanvas.removeAll();
         currentSelectedSeats.clear();
         updateSeatSummaryDisplay();
+        updateNextInQueueButtonState();
 
         if (selectedSchedule == null || selectedSchedule.getVan() == null) {
             vanBackgroundCanvas.revalidate();
@@ -1741,7 +2077,7 @@ public class VanGoKiosk extends JFrame {
         }
 
         Van van = selectedSchedule.getVan();
-        String modelName = van.getModel().toUpperCase();
+        String modelName = safeVanModel(van).toUpperCase(Locale.ROOT);
         vanBackgroundCanvas.setVanModel(modelName);
 
         List<VanBackgroundPanel.SeatSlot> slots =
@@ -1763,13 +2099,13 @@ public class VanGoKiosk extends JFrame {
         }
 
         DriverSeatOverlay driverSeat = new DriverSeatOverlay();
-if (seatOneSlot != null) {
-    double driverCy = Math.max(0.24, seatOneSlot.cy - 0.190);
-    vanBackgroundCanvas.setChildRelativeBounds(driverSeat, seatOneSlot.cx, driverCy, 0.136, 0.182);
-} else {
-    vanBackgroundCanvas.setChildRelativeBounds(driverSeat, 0.788, 0.305, 0.136, 0.182);
-}
-vanBackgroundCanvas.add(driverSeat);
+        if (seatOneSlot != null) {
+            double driverCy = Math.max(0.24, seatOneSlot.cy - 0.190);
+            vanBackgroundCanvas.setChildRelativeBounds(driverSeat, seatOneSlot.cx, driverCy, 0.136, 0.182);
+        } else {
+            vanBackgroundCanvas.setChildRelativeBounds(driverSeat, 0.788, 0.305, 0.136, 0.182);
+        }
+        vanBackgroundCanvas.add(driverSeat);
 
         for (VanBackgroundPanel.SeatSlot slot : slots) {
             if (slot.seatNumber < 1 || slot.seatNumber > van.getCapacity()) {
@@ -1816,13 +2152,20 @@ vanBackgroundCanvas.add(driverSeat);
     }
 
     private void updateSeatSummaryDisplay() {
-        if (currentSelectedSeats.isEmpty()) {
+        if (selectedSchedule == null) {
             lblSelectedSeatsText.setText("Selected Seats: None");
+            lblTotalFareText.setText("Total Price: ₱0.00");
+            return;
+        }
+        String vanTag = safeVanModel(selectedSchedule.getVan()) + " (" + safeVanPlate(selectedSchedule.getVan()) + ")";
+        if (currentSelectedSeats.isEmpty()) {
+            lblSelectedSeatsText.setText("Selected Seats: None  •  Van: " + vanTag);
             lblTotalFareText.setText("Total Price: ₱0.00");
         } else {
             Collections.sort(currentSelectedSeats);
             double unitFare = (selectedStopFare > 0) ? selectedStopFare : selectedSchedule.getFare();
             lblSelectedSeatsText.setText("Selected Seats: " + currentSelectedSeats.toString()
+                    + "  •  Van: " + vanTag
                     + "  •  Stop: " + selectedPassengerStop + " (₱" + String.format("%.2f", unitFare) + "/seat)");
             double total = currentSelectedSeats.size() * unitFare;
             lblTotalFareText.setText("Total Price: ₱" + String.format("%.2f", total));
@@ -1882,7 +2225,7 @@ vanBackgroundCanvas.add(driverSeat);
         totalBox.setLayout(new BorderLayout());
         totalBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, 62));
 
-        JLabel lblTotalCaption = new JLabel("Total Fare Due at Counter");
+        JLabel lblTotalCaption = new JLabel("Total Fare at Counter");
         lblTotalCaption.setFont(VanGoTheme.font(13, Font.BOLD));
         lblTotalCaption.setForeground(BRAND_NAVY);
 
@@ -1935,7 +2278,7 @@ vanBackgroundCanvas.add(driverSeat);
         String[] steps = {
             "• Instant Seat Lock — Selected seats are reserved as soon as you confirm.",
             "• Auto-Print Ready — Boarding pass formats automatically for counter printing.",
-            "• Counter Settlement — Present your printed pass at the terminal counter."
+            "• Counter Check-In — Present your printed pass at the booking counter."
         };
         receiptPreviewBox.add(lblReceiptTag);
         receiptPreviewBox.add(Box.createRigidArea(new Dimension(0, 10)));
@@ -1991,8 +2334,8 @@ vanBackgroundCanvas.add(driverSeat);
         lblSumCorridor.setText("<html><div style='width:270px; text-align:right;'>"
                 + RouteCorridor.breadcrumb(stopPath) + "</div></html>");
         lblSumTime.setText(selectedSchedule.getDepartureTime());
-        lblSumVan.setText(selectedSchedule.getVan().getModel() + " (" + selectedSchedule.getVan().getPlateNumber() + ")");
-        lblSumDriver.setText(selectedSchedule.getVan().getDriver().getName());
+        lblSumVan.setText(safeVanModel(selectedSchedule.getVan()) + " (" + safeVanPlate(selectedSchedule.getVan()) + ")");
+        lblSumDriver.setText(safeDriverName(selectedSchedule.getVan()));
         lblSumSeats.setText(currentSelectedSeats.size() + " seat(s): " + currentSelectedSeats.toString());
 
         double total = currentSelectedSeats.size() * unitFare;
@@ -2002,21 +2345,31 @@ vanBackgroundCanvas.add(driverSeat);
     private void handleBookingSubmission() {
         if (selectedSchedule == null) {
             showAutoWarn("No Active Trip", "Please select a trip and seats before confirming a booking.");
-            openScheduleView();
+            openScheduleView(false);
             return;
         }
 
         String targetScheduleId = selectedSchedule.getId();
+        List<Integer> seatsToBook = new ArrayList<>(currentSelectedSeats);
+        String stopName = (selectedPassengerStop != null && !selectedPassengerStop.isEmpty())
+                ? selectedPassengerStop
+                : selectedSchedule.getDestination();
+        double unitFare = (selectedStopFare > 0) ? selectedStopFare : getFareForStop(stopName);
+        String refNo = (generatedReferenceNumber != null && !generatedReferenceNumber.isBlank())
+                ? generatedReferenceNumber
+                : ("VG-" + (100000 + new Random().nextInt(900000)));
+
         syncFromDatabaseQuietly();
-        selectedSchedule = findScheduleById(targetScheduleId);
-        if (selectedSchedule == null || selectedSchedule.isDispatched()) {
+        Schedule activeSchedule = findScheduleById(targetScheduleId);
+        if (activeSchedule == null || activeSchedule.isDispatched()) {
             showAutoWarn("Trip Unavailable", "This trip was already dispatched. Please choose another queued van.");
-            openScheduleView();
+            openScheduleView(false);
             return;
         }
 
-        for (int seat : currentSelectedSeats) {
-            if (selectedSchedule.isSeatBooked(seat)) {
+        for (int seat : seatsToBook) {
+            if (activeSchedule.isSeatBooked(seat)) {
+                selectedSchedule = activeSchedule;
                 showAutoError("Seat Unavailable", "Seat #" + seat + " was just reserved by another passenger. Please choose another seat.");
                 renderSeatGrid();
                 cardLayout.show(mainContainer, "SEATS");
@@ -2024,38 +2377,39 @@ vanBackgroundCanvas.add(driverSeat);
             }
         }
 
-        for (int seat : currentSelectedSeats) {
-            selectedSchedule.bookSeat(seat);
+        for (int seat : seatsToBook) {
+            activeSchedule.bookSeat(seat);
         }
 
-        String stopName = (selectedPassengerStop != null && !selectedPassengerStop.isEmpty())
-                ? selectedPassengerStop
-                : selectedSchedule.getDestination();
-        double unitFare = (selectedStopFare > 0) ? selectedStopFare : getFareForStop(stopName);
-        double total = currentSelectedSeats.size() * unitFare;
+        double total = seatsToBook.size() * unitFare;
 
         Booking booking = new Booking(
-                generatedReferenceNumber,
-                selectedSchedule,
-                new ArrayList<>(currentSelectedSeats),
+                refNo,
+                activeSchedule,
+                seatsToBook,
                 "Walk-In Passenger",
                 "N/A",
+                stopName,
+                unitFare,
                 total
         );
-        bookingDatabase.put(generatedReferenceNumber, booking);
+        booking.setStatus("UNCONFIRMED");
+        bookingDatabase.put(refNo, booking);
         persistCurrentState();
 
-        boolean justFilled = selectedSchedule.isFull();
+        boolean justFilled = activeSchedule.isFull();
         String fullNotice = justFilled
-                ? "\n\nVan is now FULL (" + selectedSchedule.getBookedCount() + "/" + selectedSchedule.getCapacity()
+                ? "\n\nVan is now FULL (" + activeSchedule.getBookedCount() + "/" + activeSchedule.getCapacity()
                 + ") - ready for dispatch."
                 : "";
 
         showReceiptAndAutoPrint(booking, stopName, unitFare, fullNotice);
 
         selectedSchedule = null;
+        selectedPassengerRoute = "";
         selectedPassengerStop = "";
         selectedStopFare = 0.0;
+        generatedReferenceNumber = "";
         currentSelectedSeats.clear();
         refreshAdminTables();
         renderScheduleCards();
@@ -2102,7 +2456,7 @@ vanBackgroundCanvas.add(driverSeat);
         adminTitle.setFont(VanGoTheme.h2());
         adminTitle.setForeground(BRAND_NAVY);
         JLabel adminDesc = new JLabel("<html><div style='color:#475569; line-height:1.45;'>"
-                + "Dispatch vans, manage route queues, verify counter payments, update stop fares, and manage fleet & drivers.</div></html>");
+                + "Dispatch vans, manage route queues, confirm bookings, update stop fares, and manage fleet & drivers.</div></html>");
         adminDesc.setFont(VanGoTheme.font(13, Font.PLAIN));
         ClarityButton btnGoAdmin = new ClarityButton("Admin Sign-In  →", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 14);
         btnGoAdmin.setPreferredSize(new Dimension(0, 46));
@@ -2310,7 +2664,7 @@ vanBackgroundCanvas.add(driverSeat);
         cbActiveDriverLogin.setModel(new DefaultComboBoxModel<>(drivers.toArray(new Driver[0])));
         if (previouslySelected != null) {
             for (Driver d : drivers) {
-                if (d.getId().equals(previouslySelected.getId())) {
+                if (d.getId().equalsIgnoreCase(previouslySelected.getId())) {
                     cbActiveDriverLogin.setSelectedItem(d);
                     return;
                 }
@@ -2326,7 +2680,7 @@ vanBackgroundCanvas.add(driverSeat);
     private JPanel buildAdminDashboardView() {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
-        root.add(createStatusHeader("Administrator Workspace", "Terminal Counter & Operations Control", false), BorderLayout.NORTH);
+        root.add(createStatusHeader("Administrator Workspace", "Booking Counter & Operations Control", false), BorderLayout.NORTH);
 
         JPanel body = new JPanel(new BorderLayout(0, 14));
         body.setBorder(new EmptyBorder(16, 24, 16, 24));
@@ -2360,7 +2714,7 @@ vanBackgroundCanvas.add(driverSeat);
 
         addSegmentedTab("DISPATCH", "Dispatch Hub");
         addSegmentedTab("QUEUE", "Route Queue");
-        addSegmentedTab("COUNTER", "Payment Counter");
+        addSegmentedTab("COUNTER", "Booking Counter");
         addSegmentedTab("LOG", "Dispatched Log");
         addSegmentedTab("SCHEDULES", "Schedules");
         addSegmentedTab("STOP_FARES", "Stop Fares");
@@ -2719,6 +3073,9 @@ vanBackgroundCanvas.add(driverSeat);
     }
 
     private void executeDispatchFlow(Schedule schedule) {
+        if (schedule == null || schedule.getVan() == null) {
+            return;
+        }
         String dest = schedule.getDestination();
         Van frontVan = driverQueue.peek(dest);
 
@@ -2727,15 +3084,16 @@ vanBackgroundCanvas.add(driverSeat);
             frontVan = driverQueue.peek(dest);
         }
 
-        if (!frontVan.getId().equals(schedule.getVan().getId())) {
+        if (frontVan == null || !frontVan.getId().equalsIgnoreCase(schedule.getVan().getId())) {
             String message = String.format(
-                    "Route: %s\n"
-                    + "Selected Van: %s (%s) — Queue #%d\n"
-                    + "Queue #1 Leader: %s (%s) driven by %s\n\n"
+                    "Route: %s%n"
+                    + "Selected Van: %s (%s) — Queue #%d%n"
+                    + "Queue #1 Leader: %s (%s) driven by %s%n%n"
                     + "Queue #1 must depart before later vans in line.",
                     dest,
-                    schedule.getVan().getModel(), schedule.getVan().getPlateNumber(), driverQueue.positionOf(dest, schedule.getVan()),
-                    frontVan.getModel(), frontVan.getPlateNumber(), frontVan.getDriver().getName()
+                    safeVanModel(schedule.getVan()), safeVanPlate(schedule.getVan()),
+                    driverQueue.positionOf(dest, schedule.getVan()),
+                    safeVanModel(frontVan), safeVanPlate(frontVan), safeDriverName(frontVan)
             );
             showAutoWarn("FCFS Queue Order Lock", message);
             return;
@@ -2774,15 +3132,15 @@ vanBackgroundCanvas.add(driverSeat);
 
         Van nextInLine = driverQueue.peek(dest);
         String nextMsg = (nextInLine != null)
-                ? ("Next Boarding (#1 Now): " + nextInLine.getModel() + " [" + nextInLine.getPlateNumber() + "] — " + nextInLine.getDriver().getName())
+                ? ("Next Boarding (#1 Now): " + safeVanModel(nextInLine) + " [" + safeVanPlate(nextInLine) + "] — " + safeDriverName(nextInLine))
                 : ("No standby vans waiting in the " + dest + " queue.");
 
         showAutoInfo(
                 "Trip Dispatched",
                 "Trip ID: " + schedule.getId() + " (" + dest + ")\n"
                 + "Passenger Load: " + booked + " / " + cap + "\n"
-                + "Vehicle: " + schedule.getVan().getModel() + " (" + schedule.getVan().getPlateNumber() + ")\n"
-                + "Driver: " + schedule.getVan().getDriver().getName() + "\n\n"
+                + "Vehicle: " + safeVanModel(schedule.getVan()) + " (" + safeVanPlate(schedule.getVan()) + ")\n"
+                + "Driver: " + safeDriverName(schedule.getVan()) + "\n\n"
                 + nextMsg
         );
 
@@ -2872,7 +3230,7 @@ vanBackgroundCanvas.add(driverSeat);
 
             String newDate = showAutoInput(
                     "Edit Queue Date",
-                    "Enter new Queue Date (YYYY-MM-DD) for " + targetVan.getModel() + " (" + plate + "):",
+                    "Enter new Queue Date (YYYY-MM-DD) for " + safeVanModel(targetVan) + " (" + plate + "):",
                     currentDate
             );
             if (newDate != null && !newDate.trim().isEmpty()) {
@@ -2919,17 +3277,23 @@ vanBackgroundCanvas.add(driverSeat);
     }
 
     private void forfeitDriverFromRoute(String route, Van van) {
+        if (route == null || van == null) {
+            return;
+        }
         driverQueue.removeVan(route, van);
         removeQueueDate(route, van);
 
         schedules.removeIf(s -> !s.isDispatched()
+                && s.getDestination() != null
                 && s.getDestination().equalsIgnoreCase(route)
-                && s.getVan().getId().equals(van.getId()));
+                && s.getVan() != null
+                && s.getVan().getId() != null
+                && s.getVan().getId().equalsIgnoreCase(van.getId()));
         persistCurrentState();
 
         Van nextUp = driverQueue.peek(route);
         String promoMsg = (nextUp != null)
-                ? ("Promoted to #1 Boarding: " + nextUp.getModel() + " (" + nextUp.getPlateNumber() + ") — " + nextUp.getDriver().getName())
+                ? ("Promoted to #1 Boarding: " + safeVanModel(nextUp) + " (" + safeVanPlate(nextUp) + ") — " + safeDriverName(nextUp))
                 : ("No other vans waiting in the " + route + " queue.");
 
         refreshAdminTables();
@@ -2941,7 +3305,7 @@ vanBackgroundCanvas.add(driverSeat);
 
         showAutoInfo(
                 "Queue Slot Forfeited",
-                "Removed: " + van.getDriver().getName() + " (" + van.getPlateNumber() + ") from " + route + "\n\n"
+                "Removed: " + safeDriverName(van) + " (" + safeVanPlate(van) + ") from " + route + "\n\n"
                 + promoMsg
         );
     }
@@ -2951,7 +3315,7 @@ vanBackgroundCanvas.add(driverSeat);
             return null;
         }
         for (Van v : vans) {
-            if (v.getPlateNumber().equalsIgnoreCase(plate.trim())) {
+            if (v.getPlateNumber() != null && v.getPlateNumber().equalsIgnoreCase(plate.trim())) {
                 return v;
             }
         }
@@ -2963,7 +3327,7 @@ vanBackgroundCanvas.add(driverSeat);
             return null;
         }
         for (Van v : vans) {
-            if (v.getId().equalsIgnoreCase(id.trim())) {
+            if (v.getId() != null && v.getId().equalsIgnoreCase(id.trim())) {
                 return v;
             }
         }
@@ -2975,7 +3339,7 @@ vanBackgroundCanvas.add(driverSeat);
             return null;
         }
         for (Driver d : drivers) {
-            if (d.getId().equalsIgnoreCase(id.trim())) {
+            if (d.getId() != null && d.getId().equalsIgnoreCase(id.trim())) {
                 return d;
             }
         }
@@ -2987,81 +3351,284 @@ vanBackgroundCanvas.add(driverSeat);
         panel.setBorder(new EmptyBorder(16, 16, 16, 16));
         panel.setOpaque(false);
 
-        JPanel left = createClarityCard();
-        left.setLayout(new BoxLayout(left, BoxLayout.Y_AXIS));
-        left.setPreferredSize(new Dimension(320, 0));
+        JPanel leftCard = createClarityCard();
+        leftCard.setLayout(new BorderLayout(0, 10));
 
-        JLabel title = new JLabel("Lookup Booking");
-        title.setFont(VanGoTheme.h3());
-        title.setForeground(BRAND_NAVY);
-        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel topBar = new JPanel(new BorderLayout(10, 0));
+        topBar.setOpaque(false);
 
-        JTextField txtSearch = VanGoModernUI.createStyledTextField("Enter Booking Ref (e.g. VG-123456)");
-        txtSearch.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
-        txtSearch.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel lblListTitle = new JLabel("All Receipts & Bookings");
+        lblListTitle.setFont(VanGoTheme.h3());
+        lblListTitle.setForeground(BRAND_NAVY);
 
-        ClarityButton btnSearch = new ClarityButton("Find Pass", BRAND_NAVY, Color.WHITE, BRAND_NAVY, 13);
-        btnSearch.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
-        btnSearch.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel filterGroup = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        filterGroup.setOpaque(false);
 
-        ClarityButton btnConfirmPay = new ClarityButton("Confirm Payment & Issue Ticket", BRAND_ORANGE, Color.WHITE, BRAND_ORANGE, 13);
-        btnConfirmPay.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
-        btnConfirmPay.setAlignmentX(Component.LEFT_ALIGNMENT);
-        btnConfirmPay.setEnabled(false);
+        txtCounterFilter = VanGoModernUI.createStyledTextField("Filter ref, route, or status...");
+        txtCounterFilter.setPreferredSize(new Dimension(210, 36));
 
-        left.add(title);
-        left.add(Box.createRigidArea(new Dimension(0, 16)));
-        left.add(txtSearch);
-        left.add(Box.createRigidArea(new Dimension(0, 10)));
-        left.add(btnSearch);
-        left.add(Box.createVerticalGlue());
-        left.add(btnConfirmPay);
+        ClarityButton btnClearFilter = new ClarityButton("Clear", CARD_SURFACE, BRAND_NAVY, BORDER_NEUTRAL, 12);
+        btnClearFilter.setPreferredSize(new Dimension(76, 36));
 
-        JTextArea txtReceipt = new JTextArea();
-        txtReceipt.setEditable(false);
-        txtReceipt.setFont(VanGoTheme.body());
-        txtReceipt.setBorder(new EmptyBorder(18, 20, 18, 20));
-        JScrollPane scroll = new JScrollPane(txtReceipt);
-        scroll.setBorder(new LineBorder(BORDER_NEUTRAL, 1, true));
+        filterGroup.add(txtCounterFilter);
+        filterGroup.add(btnClearFilter);
 
-        btnSearch.addActionListener(e -> {
-            syncFromDatabaseQuietly();
-            String ref = txtSearch.getText().trim();
-            if (bookingDatabase.containsKey(ref)) {
-                Booking b = bookingDatabase.get(ref);
-                txtReceipt.setText(
-                        "BOOKING REFERENCE: " + b.getReferenceNo() + "\n"
-                        + "Passenger: " + b.getPassengerName() + " (" + b.getPassengerContact() + ")\n"
-                        + "Route Van: " + b.getSchedule().getDestination() + "\n"
-                        + "Dispatch Rule: " + b.getSchedule().getDepartureTime() + "\n"
-                        + "Seats: " + b.getSelectedSeats() + "\n"
-                        + "Total Due: ₱" + String.format("%.2f", b.getTotalAmount()) + "\n"
-                        + "Status: " + b.getStatus()
-                );
-                btnConfirmPay.setEnabled(true);
-            } else {
-                txtReceipt.setText("No booking found for reference: " + ref);
-                btnConfirmPay.setEnabled(false);
+        topBar.add(lblListTitle, BorderLayout.WEST);
+        topBar.add(filterGroup, BorderLayout.EAST);
+
+        String[] cols = {"Ref No", "Route / Stop", "Seats", "Status"};
+        modelCounterBookings = new DefaultTableModel(cols, 0) {
+            @Override
+            public boolean isCellEditable(int r, int c) {
+                return false;
             }
-        });
+        };
 
-        btnConfirmPay.addActionListener(e -> {
-            syncFromDatabaseQuietly();
-            String ref = txtSearch.getText().trim();
+        tableCounterBookings = createClarityTable(modelCounterBookings);
+        tableCounterBookings.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        JScrollPane listScroll = VanGoModernUI.wrapTable(tableCounterBookings);
+
+        JPanel rightCard = createClarityCard();
+        rightCard.setLayout(new BorderLayout(0, 12));
+        rightCard.setPreferredSize(new Dimension(440, 0));
+
+        JLabel lblDetailTitle = new JLabel("Receipt Details & Counter Actions");
+        lblDetailTitle.setFont(VanGoTheme.h3());
+        lblDetailTitle.setForeground(BRAND_NAVY);
+
+        txtCounterReceipt = new JTextArea();
+        txtCounterReceipt.setEditable(false);
+        txtCounterReceipt.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        txtCounterReceipt.setForeground(TEXT_PRIMARY);
+        txtCounterReceipt.setBackground(VanGoModernUI.SURFACE_ALT);
+        txtCounterReceipt.setBorder(new EmptyBorder(14, 16, 14, 16));
+        txtCounterReceipt.setText("Select any receipt row on the left to view details, confirm booking, or terminate the booking.");
+
+        JScrollPane receiptScroll = new JScrollPane(txtCounterReceipt);
+        receiptScroll.setBorder(new LineBorder(BORDER_NEUTRAL, 1, true));
+
+        JPanel actionRow = new JPanel(new GridLayout(1, 2, 10, 0));
+        actionRow.setOpaque(false);
+        actionRow.setPreferredSize(new Dimension(0, 46));
+
+        ClarityButton btnTerminate = new ClarityButton("Terminate Booking", SEMANTIC_RED, Color.WHITE, SEMANTIC_RED, 13);
+        btnTerminate.setEnabled(false);
+
+        ClarityButton btnConfirmBooking = new ClarityButton("Confirm Booking", SEMANTIC_GO, Color.WHITE, SEMANTIC_GO, 13);
+        btnConfirmBooking.setEnabled(false);
+
+        actionRow.add(btnTerminate);
+        actionRow.add(btnConfirmBooking);
+
+        Runnable syncReceiptSelection = () -> {
+            int row = tableCounterBookings.getSelectedRow();
+            if (row < 0 || row >= modelCounterBookings.getRowCount()) {
+                txtCounterReceipt.setText("Select any receipt row on the left to view details, confirm booking, or terminate the booking.");
+                btnConfirmBooking.setEnabled(false);
+                btnTerminate.setEnabled(false);
+                return;
+            }
+            String ref = String.valueOf(modelCounterBookings.getValueAt(row, 0));
             Booking b = bookingDatabase.get(ref);
-            if (b != null) {
-                b.setStatus("PAID — BOARDING PASS ISSUED");
-                persistCurrentState();
-                txtReceipt.append("\n\n>>> PAYMENT CONFIRMED AT "
-                        + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + " <<<");
-                btnConfirmPay.setEnabled(false);
-                showAutoInfo("Payment Confirmed", "Boarding pass issued for " + b.getPassengerName() + ".");
+            if (b == null) {
+                txtCounterReceipt.setText("Booking not found: " + ref);
+                btnConfirmBooking.setEnabled(false);
+                btnTerminate.setEnabled(false);
+                return;
+            }
+
+            Schedule sch = b.getSchedule();
+            String vanInfo = (sch != null && sch.getVan() != null)
+                    ? safeVanModel(sch.getVan()) + " (" + safeVanPlate(sch.getVan()) + ")"
+                    : "N/A";
+            String driverInfo = (sch != null && sch.getVan() != null)
+                    ? safeDriverName(sch.getVan())
+                    : "N/A";
+            String destInfo = (sch != null) ? sch.getDestination() : "N/A";
+            String stopInfo = (b.getDropOffStop() != null && !b.getDropOffStop().isBlank()) ? b.getDropOffStop() : destInfo;
+            String ruleInfo = (sch != null) ? sch.getDepartureTime() : "N/A";
+            String normalizedStatus = normalizeBookingStatusValue(b.getStatus());
+
+            txtCounterReceipt.setText(
+                    "========================================\n"
+                    + "        VANGO EXPRESS BOARDING RECEIPT\n"
+                    + "========================================\n"
+                    + "Booking Ref : " + b.getReferenceNo() + "\n"
+                    + "Passenger   : " + b.getPassengerName() + " (" + b.getPassengerContact() + ")\n"
+                    + "Route Van   : " + destInfo + "\n"
+                    + "Drop-Off    : " + stopInfo + "\n"
+                    + "Dispatch    : " + ruleInfo + "\n"
+                    + "Vehicle     : " + vanInfo + "\n"
+                    + "Driver      : " + driverInfo + "\n"
+                    + "Seats       : " + b.getSelectedSeats() + "\n"
+                    + "Status      : " + normalizedStatus + "\n"
+                    + "========================================"
+            );
+
+            boolean alreadyConfirmed = "CONFIRMED".equalsIgnoreCase(normalizedStatus);
+            boolean tripDispatched = (sch != null && sch.isDispatched());
+            btnConfirmBooking.setEnabled(!alreadyConfirmed);
+            btnTerminate.setEnabled(!tripDispatched);
+        };
+
+        tableCounterBookings.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                syncReceiptSelection.run();
             }
         });
 
-        panel.add(left, BorderLayout.WEST);
-        panel.add(scroll, BorderLayout.CENTER);
+        txtCounterFilter.addActionListener(e -> refreshCounterTable());
+        txtCounterFilter.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override
+            public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                refreshCounterTable();
+            }
+
+            @Override
+            public void removeUpdate(javax.swing.event.DocumentEvent e) {
+                refreshCounterTable();
+            }
+
+            @Override
+            public void changedUpdate(javax.swing.event.DocumentEvent e) {
+                refreshCounterTable();
+            }
+        });
+
+        btnClearFilter.addActionListener(e -> {
+            txtCounterFilter.setText("");
+            refreshCounterTable();
+        });
+
+        btnConfirmBooking.addActionListener(e -> {
+            int row = tableCounterBookings.getSelectedRow();
+            if (row < 0) {
+                return;
+            }
+            String ref = String.valueOf(modelCounterBookings.getValueAt(row, 0));
+
+            syncFromDatabaseQuietly();
+            Booking b = bookingDatabase.get(ref);
+            if (b == null) {
+                showAutoWarn("Not Found", "Receipt " + ref + " no longer exists.");
+                refreshCounterTable();
+                return;
+            }
+
+            b.setStatus("CONFIRMED");
+            persistCurrentState();
+            refreshAdminTables();
+            showAutoInfo("Booking Confirmed", "Booking status set to CONFIRMED for receipt " + ref + ".");
+        });
+
+        btnTerminate.addActionListener(e -> {
+            int row = tableCounterBookings.getSelectedRow();
+            if (row < 0) {
+                return;
+            }
+            String ref = String.valueOf(modelCounterBookings.getValueAt(row, 0));
+
+            syncFromDatabaseQuietly();
+            Booking b = bookingDatabase.get(ref);
+            if (b == null) {
+                showAutoWarn("Not Found", "Receipt " + ref + " no longer exists.");
+                refreshCounterTable();
+                return;
+            }
+
+            Schedule sch = (b.getSchedule() != null) ? findScheduleById(b.getSchedule().getId()) : null;
+            if (sch != null && sch.isDispatched()) {
+                showAutoWarn("Cannot Terminate", "This trip has already been dispatched.");
+                return;
+            }
+
+            boolean confirmed = showAutoConfirm(
+                    "Terminate Booking",
+                    "Terminate receipt " + ref + " and release seats " + b.getSelectedSeats() + "?\n"
+                    + "Those seats will immediately become available again on the kiosk map.",
+                    "Terminate Booking",
+                    "Cancel"
+            );
+            if (!confirmed) {
+                return;
+            }
+
+            if (sch != null && b.getSelectedSeats() != null) {
+                for (Integer seatNum : b.getSelectedSeats()) {
+                    sch.releaseSeat(seatNum);
+                }
+            }
+            bookingDatabase.remove(ref);
+            persistCurrentState();
+            refreshAdminTables();
+            renderScheduleCards();
+            refreshWelcomeMetrics();
+
+            showAutoInfo("Booking Terminated", "Receipt " + ref + " was terminated and its seats were released.");
+        });
+
+        leftCard.add(topBar, BorderLayout.NORTH);
+        leftCard.add(listScroll, BorderLayout.CENTER);
+
+        rightCard.add(lblDetailTitle, BorderLayout.NORTH);
+        rightCard.add(receiptScroll, BorderLayout.CENTER);
+        rightCard.add(actionRow, BorderLayout.SOUTH);
+
+        panel.add(leftCard, BorderLayout.CENTER);
+        panel.add(rightCard, BorderLayout.EAST);
+
+        refreshCounterTable();
         return panel;
+    }
+
+    private void refreshCounterTable() {
+        if (modelCounterBookings == null || tableCounterBookings == null) {
+            return;
+        }
+
+        String query = "";
+        if (txtCounterFilter != null) {
+            String raw = txtCounterFilter.getText().trim().toLowerCase(Locale.ROOT);
+            if (!raw.equals("filter ref, route, or status...")) {
+                query = raw;
+            }
+        }
+
+        String previouslySelectedRef = null;
+        int selRow = tableCounterBookings.getSelectedRow();
+        if (selRow >= 0 && selRow < modelCounterBookings.getRowCount()) {
+            previouslySelectedRef = String.valueOf(modelCounterBookings.getValueAt(selRow, 0));
+        }
+
+        modelCounterBookings.setRowCount(0);
+        int rowToSelect = -1;
+
+        for (Booking b : bookingDatabase.values()) {
+            String ref = b.getReferenceNo();
+            String vanDest = (b.getSchedule() != null) ? b.getSchedule().getDestination() : "";
+            String stop = (b.getDropOffStop() != null && !b.getDropOffStop().isBlank()) ? b.getDropOffStop() : vanDest;
+            String routeStopDisplay = vanDest.isEmpty() ? stop : (vanDest + " → " + stop);
+            String seats = b.getSelectedSeats().toString();
+            String status = normalizeBookingStatusValue(b.getStatus());
+
+            String hay = (ref + " " + vanDest + " " + stop + " " + seats + " " + status).toLowerCase(Locale.ROOT);
+            if (!query.isEmpty() && !hay.contains(query)) {
+                continue;
+            }
+
+            modelCounterBookings.addRow(new Object[]{ref, routeStopDisplay, seats, status});
+            if (previouslySelectedRef != null && previouslySelectedRef.equals(ref)) {
+                rowToSelect = modelCounterBookings.getRowCount() - 1;
+            }
+        }
+
+        if (rowToSelect >= 0) {
+            tableCounterBookings.setRowSelectionInterval(rowToSelect, rowToSelect);
+        } else if (modelCounterBookings.getRowCount() > 0) {
+            tableCounterBookings.setRowSelectionInterval(0, 0);
+        } else if (txtCounterReceipt != null) {
+            txtCounterReceipt.setText("No receipts or bookings match the current filter.");
+        }
     }
 
     private JPanel buildSchedulesAdminTab() {
@@ -3205,7 +3772,7 @@ vanBackgroundCanvas.add(driverSeat);
             double fareVal;
             try {
                 fareVal = Double.parseDouble(fareStr);
-                if (fareVal <= 0) {
+                if (Double.isNaN(fareVal) || Double.isInfinite(fareVal) || fareVal <= 0) {
                     showAutoWarn("Invalid Fare", "Fare amount must be greater than ₱0.00.");
                     continue;
                 }
@@ -3218,7 +3785,7 @@ vanBackgroundCanvas.add(driverSeat);
             stopFares.put(stopName, fareVal);
 
             for (Schedule s : schedules) {
-                if (s.getDestination().equalsIgnoreCase(stopName)) {
+                if (s.getDestination() != null && s.getDestination().equalsIgnoreCase(stopName)) {
                     s.setFare(fareVal);
                 }
             }
@@ -3308,7 +3875,11 @@ vanBackgroundCanvas.add(driverSeat);
         }
 
         boolean isEdit = (existingVan != null);
-        String vanId = isEdit ? existingVan.getId() : String.format("VAN%02d", vans.size() + 1);
+        List<String> vanIds = new ArrayList<>();
+        for (Van v : vans) {
+            vanIds.add(v.getId());
+        }
+        String vanId = isEdit ? existingVan.getId() : nextSequentialId("VAN", vanIds);
 
         JPanel form = new JPanel();
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
@@ -3373,7 +3944,13 @@ vanBackgroundCanvas.add(driverSeat);
         cbDriver.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
         cbDriver.setAlignmentX(Component.LEFT_ALIGNMENT);
         if (isEdit && existingVan.getDriver() != null) {
-            cbDriver.setSelectedItem(existingVan.getDriver());
+            for (int i = 0; i < cbDriver.getItemCount(); i++) {
+                Driver item = cbDriver.getItemAt(i);
+                if (item != null && item.getId().equalsIgnoreCase(existingVan.getDriver().getId())) {
+                    cbDriver.setSelectedIndex(i);
+                    break;
+                }
+            }
         }
 
         form.add(lblIdInfo);
@@ -3406,7 +3983,7 @@ vanBackgroundCanvas.add(driverSeat);
             }
 
             String model = (String) cbModel.getSelectedItem();
-            String plate = txtPlate.getText().trim().toUpperCase();
+            String plate = txtPlate.getText().trim().toUpperCase(Locale.ROOT);
             String capStr = txtCap.getText().trim();
             Driver selectedDriver = (Driver) cbDriver.getSelectedItem();
 
@@ -3416,7 +3993,7 @@ vanBackgroundCanvas.add(driverSeat);
             }
 
             Van duplicatePlateVan = findVanByPlate(plate);
-            if (duplicatePlateVan != null && (!isEdit || !duplicatePlateVan.getId().equals(existingVan.getId()))) {
+            if (duplicatePlateVan != null && (!isEdit || !duplicatePlateVan.getId().equalsIgnoreCase(existingVan.getId()))) {
                 showAutoWarn("Duplicate Plate Number", "A van with plate number '" + plate + "' is already registered.");
                 continue;
             }
@@ -3435,19 +4012,20 @@ vanBackgroundCanvas.add(driverSeat);
 
             String bgImage = resolveLayoutImageForModel(model);
             syncFromDatabaseQuietly();
+            Driver targetDrv = findDriverById(selectedDriver.getId());
+            Driver resolvedDriver = (targetDrv != null) ? targetDrv : selectedDriver;
+
             if (isEdit) {
                 Van target = findVanById(vanId);
-                Driver targetDrv = findDriverById(selectedDriver.getId());
                 if (target != null) {
                     target.setModel(model);
                     target.setPlateNumber(plate);
                     target.setCapacity(capacity);
-                    target.setDriver(targetDrv != null ? targetDrv : selectedDriver);
+                    target.setDriver(resolvedDriver);
                     target.setLayoutImagePath(bgImage);
                 }
             } else {
-                Driver targetDrv = findDriverById(selectedDriver.getId());
-                Van newVan = new Van(vanId, model, plate, capacity, targetDrv != null ? targetDrv : selectedDriver, bgImage);
+                Van newVan = new Van(vanId, model, plate, capacity, resolvedDriver, bgImage);
                 vans.add(newVan);
             }
 
@@ -3464,7 +4042,7 @@ vanBackgroundCanvas.add(driverSeat);
                     + "Model: " + model + "\n"
                     + "Plate Number: " + plate + "\n"
                     + "Capacity: " + capacity + " seats\n"
-                    + "Assigned Driver: " + selectedDriver.getName()
+                    + "Assigned Driver: " + resolvedDriver.getName()
             );
             return;
         }
@@ -3550,7 +4128,11 @@ vanBackgroundCanvas.add(driverSeat);
 
     private void showAddOrEditDriverDialog(Driver existingDriver) {
         boolean isEdit = (existingDriver != null);
-        String drvId = isEdit ? existingDriver.getId() : String.format("DRV%02d", drivers.size() + 1);
+        List<String> drvIds = new ArrayList<>();
+        for (Driver d : drivers) {
+            drvIds.add(d.getId());
+        }
+        String drvId = isEdit ? existingDriver.getId() : nextSequentialId("DRV", drvIds);
 
         JPanel form = new JPanel();
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
@@ -3624,7 +4206,7 @@ vanBackgroundCanvas.add(driverSeat);
             }
 
             String fullName = txtName.getText().trim();
-            String licenseNo = txtLicense.getText().trim().toUpperCase();
+            String licenseNo = txtLicense.getText().trim().toUpperCase(Locale.ROOT);
             String phone = txtPhone.getText().trim();
 
             if (fullName.isEmpty() || licenseNo.isEmpty() || phone.isEmpty()) {
@@ -3633,8 +4215,8 @@ vanBackgroundCanvas.add(driverSeat);
             }
 
             boolean duplicateLicense = drivers.stream()
-                    .anyMatch(d -> d.getLicenseNo().equalsIgnoreCase(licenseNo)
-                            && (!isEdit || !d.getId().equals(existingDriver.getId())));
+                    .anyMatch(d -> d.getLicenseNo() != null && d.getLicenseNo().equalsIgnoreCase(licenseNo)
+                            && (!isEdit || !d.getId().equalsIgnoreCase(existingDriver.getId())));
             if (duplicateLicense) {
                 showAutoWarn("Duplicate License", "A driver with license number '" + licenseNo + "' already exists.");
                 continue;
@@ -3825,8 +4407,11 @@ vanBackgroundCanvas.add(driverSeat);
             boolean isFull = false;
             for (Schedule s : schedules) {
                 if (!s.isDispatched()
+                        && s.getDestination() != null
                         && s.getDestination().equalsIgnoreCase(dest)
-                        && s.getVan().getId().equals(v.getId())) {
+                        && s.getVan() != null
+                        && s.getVan().getId() != null
+                        && s.getVan().getId().equalsIgnoreCase(v.getId())) {
                     loadText = s.getBookedCount() + " / " + s.getCapacity();
                     isFull = s.isFull();
                     break;
@@ -3839,9 +4424,9 @@ vanBackgroundCanvas.add(driverSeat);
             modelDriverRouteQueue.addRow(new Object[]{
                 "#" + pos,
                 getQueueDate(dest, v),
-                v.getModel(),
-                v.getPlateNumber(),
-                v.getDriver().getName(),
+                safeVanModel(v),
+                safeVanPlate(v),
+                safeDriverName(v),
                 loadText,
                 statusText
             });
@@ -3858,7 +4443,10 @@ vanBackgroundCanvas.add(driverSeat);
             return;
         }
         syncFromDatabaseQuietly();
-        loggedInDriver = findDriverById(loggedInDriver.getId());
+        Driver currentDrv = findDriverById(loggedInDriver.getId());
+        if (currentDrv != null) {
+            loggedInDriver = currentDrv;
+        }
         Van assignedVan = getVanForDriver(loggedInDriver);
         if (assignedVan == null) {
             showAutoWarn("No Vehicle Assigned", "No van is currently linked to your driver profile. Ask Admin to assign a van in Fleet.");
@@ -3872,9 +4460,7 @@ vanBackgroundCanvas.add(driverSeat);
 
         String today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE);
         driverQueue.enqueueIfAbsent(dest, assignedVan);
-        if (!queueDates.containsKey(qKey(dest, assignedVan))) {
-            setQueueDate(dest, assignedVan, today);
-        }
+        setQueueDate(dest, assignedVan, getQueueDate(dest, assignedVan).isBlank() ? today : getQueueDate(dest, assignedVan));
 
         int pos = driverQueue.positionOf(dest, assignedVan);
         int totalInQueue = driverQueue.size(dest);
@@ -3882,7 +4468,10 @@ vanBackgroundCanvas.add(driverSeat);
         Schedule existing = null;
         for (Schedule s : schedules) {
             if (!s.isDispatched()
-                    && s.getVan().getId().equals(assignedVan.getId())
+                    && s.getVan() != null
+                    && s.getVan().getId() != null
+                    && s.getVan().getId().equalsIgnoreCase(assignedVan.getId())
+                    && s.getDestination() != null
                     && s.getDestination().equalsIgnoreCase(dest)) {
                 existing = s;
                 break;
@@ -3890,7 +4479,11 @@ vanBackgroundCanvas.add(driverSeat);
         }
 
         if (existing == null) {
-            String newId = String.format("SCH%03d", schedules.size() + 1);
+            List<String> schIds = new ArrayList<>();
+            for (Schedule s : schedules) {
+                schIds.add(s.getId());
+            }
+            String newId = nextSequentialId("SCH", schIds);
             double fare = getFareForStop(dest);
             Schedule newTrip = new Schedule(newId, dest, FILL_AND_DEPART_MODE, fare, assignedVan);
             schedules.add(newTrip);
@@ -3924,11 +4517,12 @@ vanBackgroundCanvas.add(driverSeat);
     }
 
     private Van getVanForDriver(Driver driver) {
-        if (driver == null) {
+        if (driver == null || driver.getId() == null) {
             return null;
         }
         for (Van v : vans) {
-            if (v.getDriver() != null && v.getDriver().getId().equals(driver.getId())) {
+            if (v.getDriver() != null && v.getDriver().getId() != null
+                    && v.getDriver().getId().equalsIgnoreCase(driver.getId())) {
                 return v;
             }
         }
@@ -3942,8 +4536,8 @@ vanBackgroundCanvas.add(driverSeat);
         Van assignedVan = getVanForDriver(loggedInDriver);
 
         if (assignedVan != null) {
-            lblDriverVanName.setText(loggedInDriver.getName() + " — " + assignedVan.getModel());
-            lblDriverPlate.setText("Plate: " + assignedVan.getPlateNumber() + "  |  License: " + loggedInDriver.getLicenseNo());
+            lblDriverVanName.setText(loggedInDriver.getName() + " — " + safeVanModel(assignedVan));
+            lblDriverPlate.setText("Plate: " + safeVanPlate(assignedVan) + "  |  License: " + loggedInDriver.getLicenseNo());
 
             List<String> activeQueues = new ArrayList<>();
             for (Map.Entry<String, Deque<Van>> entry : driverQueue.getAllQueues().entrySet()) {
@@ -3970,7 +4564,8 @@ vanBackgroundCanvas.add(driverSeat);
 
         int tripCount = 0;
         for (Schedule s : schedules) {
-            if (assignedVan != null && s.getVan().getId().equals(assignedVan.getId())) {
+            if (assignedVan != null && s.getVan() != null && s.getVan().getId() != null
+                    && s.getVan().getId().equalsIgnoreCase(assignedVan.getId())) {
                 tripCount++;
                 int qPos = driverQueue.positionOf(s.getDestination(), assignedVan);
                 boolean isLeader = (qPos == 1);
@@ -4149,7 +4744,7 @@ vanBackgroundCanvas.add(driverSeat);
         List<JCheckBox> boxes = new ArrayList<>();
         for (int i = 1; i < canonical.size() - 1; i++) {
             String stop = canonical.get(i);
-            JCheckBox cb = new JCheckBox(stop, currentRoute.contains(stop));
+            JCheckBox cb = new JCheckBox(stop, currentRoute != null && currentRoute.contains(stop));
             cb.setOpaque(false);
             cb.setFont(VanGoTheme.font(13, Font.BOLD));
             cb.setForeground(BRAND_NAVY);
@@ -4191,11 +4786,15 @@ vanBackgroundCanvas.add(driverSeat);
             return null;
         }
         for (Schedule s : schedules) {
-            if (s.getId().equalsIgnoreCase(id)) {
+            if (s.getId() != null && s.getId().equalsIgnoreCase(id.trim())) {
                 return s;
             }
         }
         return null;
+    }
+
+    private void refreshAdminTablesPreservingSelection() {
+        refreshAdminTables();
     }
 
     private void refreshAdminTables() {
@@ -4210,7 +4809,7 @@ vanBackgroundCanvas.add(driverSeat);
                     qPos > 0 ? ("#" + qPos) : "Dispatched",
                     getQueueDate(s.getDestination(), s.getVan()),
                     s.getDepartureTime(), "₱" + String.format("%.2f", stopPrice),
-                    s.getVan().getModel() + " [" + s.getVan().getPlateNumber() + "]", s.getVan().getDriver().getName()
+                    safeVanModel(s.getVan()) + " [" + safeVanPlate(s.getVan()) + "]", safeDriverName(s.getVan())
                 });
             }
         }
@@ -4218,10 +4817,11 @@ vanBackgroundCanvas.add(driverSeat);
         if (modelStopFares != null) {
             modelStopFares.setRowCount(0);
             for (Map.Entry<String, Double> entry : stopFares.entrySet()) {
+                double val = entry.getValue() != null ? entry.getValue() : 0.0;
                 modelStopFares.addRow(new Object[]{
                     "Ormoc City",
                     entry.getKey(),
-                    "₱" + String.format("%.2f", entry.getValue())
+                    "₱" + String.format("%.2f", val)
                 });
             }
         }
@@ -4229,7 +4829,7 @@ vanBackgroundCanvas.add(driverSeat);
         if (modelVans != null) {
             modelVans.setRowCount(0);
             for (Van v : vans) {
-                modelVans.addRow(new Object[]{v.getId(), v.getModel(), v.getPlateNumber(), v.getCapacity(), v.getDriver().getName()});
+                modelVans.addRow(new Object[]{v.getId(), safeVanModel(v), safeVanPlate(v), v.getCapacity(), safeDriverName(v)});
             }
         }
 
@@ -4259,8 +4859,11 @@ vanBackgroundCanvas.add(driverSeat);
                     boolean isFull = false;
                     for (Schedule s : schedules) {
                         if (!s.isDispatched()
-                                && s.getDestination().equals(dest)
-                                && s.getVan().getId().equals(v.getId())) {
+                                && s.getDestination() != null
+                                && s.getDestination().equalsIgnoreCase(dest)
+                                && s.getVan() != null
+                                && s.getVan().getId() != null
+                                && s.getVan().getId().equalsIgnoreCase(v.getId())) {
                             loadStr = s.getBookedCount() + " / " + s.getCapacity();
                             isFull = s.isFull();
                             break;
@@ -4273,9 +4876,9 @@ vanBackgroundCanvas.add(driverSeat);
                         dest,
                         "#" + pos++,
                         getQueueDate(dest, v),
-                        v.getModel(),
-                        v.getPlateNumber(),
-                        v.getDriver().getName(),
+                        safeVanModel(v),
+                        safeVanPlate(v),
+                        safeDriverName(v),
                         loadStr,
                         qStatus
                     });
@@ -4305,8 +4908,8 @@ vanBackgroundCanvas.add(driverSeat);
                     qPos > 0 ? ("#" + qPos) : "-",
                     getQueueDate(s.getDestination(), s.getVan()),
                     s.getBookedCount() + " / " + s.getCapacity(),
-                    s.getVan().getModel() + " (" + s.getVan().getPlateNumber() + ")",
-                    s.getVan().getDriver().getName(), status
+                    safeVanModel(s.getVan()) + " (" + safeVanPlate(s.getVan()) + ")",
+                    safeDriverName(s.getVan()), status
                 });
             }
         }
@@ -4319,14 +4922,15 @@ vanBackgroundCanvas.add(driverSeat);
                 }
                 modelDispatchLog.addRow(new Object[]{
                     s.getId(), s.getDestination(), s.getDepartureTime(),
-                    s.getVan().getModel() + " (" + s.getVan().getPlateNumber() + ")",
-                    s.getVan().getDriver().getName(),
+                    safeVanModel(s.getVan()) + " (" + safeVanPlate(s.getVan()) + ")",
+                    safeDriverName(s.getVan()),
                     s.getDispatchedAt(),
                     RouteCorridor.breadcrumb(s.getChosenRoute())
                 });
             }
         }
 
+        refreshCounterTable();
         refreshKpiCards();
         refreshWelcomeMetrics();
     }
@@ -4504,7 +5108,7 @@ vanBackgroundCanvas.add(driverSeat);
         }
 
         public int getCapacity() {
-            return van.getCapacity();
+            return (van != null) ? van.getCapacity() : 0;
         }
 
         public int getBookedCount() {
@@ -4512,7 +5116,7 @@ vanBackgroundCanvas.add(driverSeat);
         }
 
         public boolean isFull() {
-            return bookedSeats.size() >= van.getCapacity();
+            return van != null && bookedSeats.size() >= van.getCapacity();
         }
 
         public boolean isSeatBooked(int seatNum) {
@@ -4521,6 +5125,10 @@ vanBackgroundCanvas.add(driverSeat);
 
         public void bookSeat(int seatNum) {
             bookedSeats.add(seatNum);
+        }
+
+        public void releaseSeat(int seatNum) {
+            bookedSeats.remove(seatNum);
         }
 
         public List<String> getChosenRoute() {
@@ -4584,16 +5192,35 @@ vanBackgroundCanvas.add(driverSeat);
         private final List<Integer> selectedSeats;
         private final String passengerName;
         private final String passengerContact;
+        private final String dropOffStop;
+        private final double unitFare;
         private final double totalAmount;
-        private String status = "UNPAID — COUNTER PAYMENT REQUIRED";
+        private String status = "UNCONFIRMED";
 
         public Booking(String referenceNo, Schedule schedule, List<Integer> selectedSeats,
                        String passengerName, String passengerContact, double totalAmount) {
+            this(
+                    referenceNo,
+                    schedule,
+                    selectedSeats,
+                    passengerName,
+                    passengerContact,
+                    (schedule != null) ? schedule.getDestination() : "",
+                    (selectedSeats != null && !selectedSeats.isEmpty()) ? (totalAmount / selectedSeats.size()) : 0.0,
+                    totalAmount
+            );
+        }
+
+        public Booking(String referenceNo, Schedule schedule, List<Integer> selectedSeats,
+                       String passengerName, String passengerContact, String dropOffStop,
+                       double unitFare, double totalAmount) {
             this.referenceNo = referenceNo;
             this.schedule = schedule;
             this.selectedSeats = selectedSeats;
             this.passengerName = passengerName;
             this.passengerContact = passengerContact;
+            this.dropOffStop = dropOffStop;
+            this.unitFare = unitFare;
             this.totalAmount = totalAmount;
         }
 
@@ -4617,6 +5244,14 @@ vanBackgroundCanvas.add(driverSeat);
             return passengerContact;
         }
 
+        public String getDropOffStop() {
+            return dropOffStop;
+        }
+
+        public double getUnitFare() {
+            return unitFare;
+        }
+
         public double getTotalAmount() {
             return totalAmount;
         }
@@ -4633,13 +5268,18 @@ vanBackgroundCanvas.add(driverSeat);
     public static class DriverQueue {
         private final Map<String, Deque<Van>> queues = new LinkedHashMap<>();
 
+        private String normKey(String destination) {
+            return (destination == null) ? "" : destination.trim().toUpperCase(Locale.ROOT);
+        }
+
         public void enqueueIfAbsent(String destination, Van van) {
-            if (destination == null || van == null) {
+            if (destination == null || destination.isBlank() || van == null || van.getId() == null) {
                 return;
             }
-            Deque<Van> q = queues.computeIfAbsent(destination, k -> new ArrayDeque<>());
+            String key = normKey(destination);
+            Deque<Van> q = queues.computeIfAbsent(key, k -> new ArrayDeque<>());
             for (Van existing : q) {
-                if (existing.getId().equals(van.getId())) {
+                if (existing.getId() != null && existing.getId().equalsIgnoreCase(van.getId())) {
                     return;
                 }
             }
@@ -4647,31 +5287,37 @@ vanBackgroundCanvas.add(driverSeat);
         }
 
         public Van peek(String destination) {
-            Deque<Van> q = queues.get(destination);
+            Deque<Van> q = queues.get(normKey(destination));
             return (q == null || q.isEmpty()) ? null : q.peekFirst();
         }
 
         public Van dequeue(String destination) {
-            Deque<Van> q = queues.get(destination);
+            Deque<Van> q = queues.get(normKey(destination));
             return (q == null || q.isEmpty()) ? null : q.pollFirst();
         }
 
         public void removeVan(String destination, Van van) {
-            Deque<Van> q = queues.get(destination);
-            if (q == null || van == null) {
+            if (van == null || van.getId() == null) {
                 return;
             }
-            q.removeIf(v -> v.getId().equals(van.getId()));
+            Deque<Van> q = queues.get(normKey(destination));
+            if (q == null) {
+                return;
+            }
+            q.removeIf(v -> v.getId() != null && v.getId().equalsIgnoreCase(van.getId()));
         }
 
         public int positionOf(String destination, Van van) {
-            Deque<Van> q = queues.get(destination);
-            if (q == null || van == null) {
+            if (van == null || van.getId() == null) {
+                return -1;
+            }
+            Deque<Van> q = queues.get(normKey(destination));
+            if (q == null) {
                 return -1;
             }
             int idx = 1;
             for (Van v : q) {
-                if (v.getId().equals(van.getId())) {
+                if (v.getId() != null && v.getId().equalsIgnoreCase(van.getId())) {
                     return idx;
                 }
                 idx++;
@@ -4680,12 +5326,12 @@ vanBackgroundCanvas.add(driverSeat);
         }
 
         public int size(String destination) {
-            Deque<Van> q = queues.get(destination);
+            Deque<Van> q = queues.get(normKey(destination));
             return (q == null) ? 0 : q.size();
         }
 
         public List<Van> getQueue(String destination) {
-            Deque<Van> q = queues.get(destination);
+            Deque<Van> q = queues.get(normKey(destination));
             return (q == null) ? Collections.emptyList() : new ArrayList<>(q);
         }
 
