@@ -25,6 +25,10 @@ if exist "images" (
     xcopy /e /i /y "images" "out\images" >nul
 )
 
+if exist "VanGo logo.png" (
+    copy /y "VanGo logo.png" "out\VanGo logo.png" >nul
+)
+
 echo Launching VanGoKiosk...
 java --module-path "javafx-sdk-27.0.1\lib" --add-modules javafx.controls,javafx.swing,javafx.web -cp "out;lib\*" VanGoKiosk
 if errorlevel 1 (

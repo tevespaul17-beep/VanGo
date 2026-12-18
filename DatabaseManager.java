@@ -1,11 +1,12 @@
+
 import java.sql.*;
 import java.util.*;
 import javax.swing.JOptionPane;
 
 public class DatabaseManager {
 
-    private static final String URL =
-            "jdbc:mysql://localhost:3306/vango_kiosk?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Manila";
+    private static final String URL
+            = "jdbc:mysql://localhost:3306/vango_kiosk?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Manila";
     private static final String USER = "root";
     private static final String PASS = "";
 
@@ -31,9 +32,7 @@ public class DatabaseManager {
 
     public static boolean hasExistingData() {
         String sql = "SELECT COUNT(*) FROM drivers";
-        try (Connection conn = getConnection();
-             Statement st = conn.createStatement();
-             ResultSet rs = st.executeQuery(sql)) {
+        try (Connection conn = getConnection(); Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(sql)) {
             if (rs.next()) {
                 return rs.getInt(1) > 0;
             }
@@ -57,8 +56,8 @@ public class DatabaseManager {
 
             try {
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO drivers (id, name, license_no, phone) VALUES (?, ?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE name=VALUES(name), license_no=VALUES(license_no), phone=VALUES(phone)")) {
+                        "INSERT INTO drivers (id, name, license_no, phone) VALUES (?, ?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE name=VALUES(name), license_no=VALUES(license_no), phone=VALUES(phone)")) {
                     for (VanGoKiosk.Driver d : drivers) {
                         ps.setString(1, d.getId());
                         ps.setString(2, d.getName());
@@ -70,11 +69,11 @@ public class DatabaseManager {
                 }
 
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO vans (id, model, plate_number, capacity, driver_id, image_path, trips_completed_today) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE model=VALUES(model), plate_number=VALUES(plate_number), " +
-                        "capacity=VALUES(capacity), driver_id=VALUES(driver_id), image_path=VALUES(image_path), " +
-                        "trips_completed_today=VALUES(trips_completed_today)")) {
+                        "INSERT INTO vans (id, model, plate_number, capacity, driver_id, image_path, trips_completed_today) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE model=VALUES(model), plate_number=VALUES(plate_number), "
+                        + "capacity=VALUES(capacity), driver_id=VALUES(driver_id), image_path=VALUES(image_path), "
+                        + "trips_completed_today=VALUES(trips_completed_today)")) {
                     for (VanGoKiosk.Van v : vans) {
                         ps.setString(1, v.getId());
                         ps.setString(2, v.getModel());
@@ -89,8 +88,8 @@ public class DatabaseManager {
                 }
 
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO stop_fares (stop_name, fare) VALUES (?, ?) " +
-                        "ON DUPLICATE KEY UPDATE fare=VALUES(fare)")) {
+                        "INSERT INTO stop_fares (stop_name, fare) VALUES (?, ?) "
+                        + "ON DUPLICATE KEY UPDATE fare=VALUES(fare)")) {
                     for (Map.Entry<String, Double> e : stopFares.entrySet()) {
                         ps.setString(1, e.getKey());
                         ps.setDouble(2, e.getValue());
@@ -100,16 +99,14 @@ public class DatabaseManager {
                 }
 
                 try (PreparedStatement psSched = conn.prepareStatement(
-                        "INSERT INTO schedules (id, destination, departure_time, fare, van_id, state, " +
-                        "driver_departure_requested, rejection_reason, dispatched_at, chosen_route) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE destination=VALUES(destination), departure_time=VALUES(departure_time), " +
-                        "fare=VALUES(fare), van_id=VALUES(van_id), state=VALUES(state), " +
-                        "driver_departure_requested=VALUES(driver_departure_requested), " +
-                        "rejection_reason=VALUES(rejection_reason), dispatched_at=VALUES(dispatched_at), " +
-                        "chosen_route=VALUES(chosen_route)");
-                     PreparedStatement delSeats = conn.prepareStatement("DELETE FROM booked_seats WHERE schedule_id=?");
-                     PreparedStatement insSeat = conn.prepareStatement("INSERT INTO booked_seats (schedule_id, seat_number) VALUES (?, ?)")) {
+                        "INSERT INTO schedules (id, destination, departure_time, fare, van_id, state, "
+                        + "driver_departure_requested, rejection_reason, dispatched_at, chosen_route) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE destination=VALUES(destination), departure_time=VALUES(departure_time), "
+                        + "fare=VALUES(fare), van_id=VALUES(van_id), state=VALUES(state), "
+                        + "driver_departure_requested=VALUES(driver_departure_requested), "
+                        + "rejection_reason=VALUES(rejection_reason), dispatched_at=VALUES(dispatched_at), "
+                        + "chosen_route=VALUES(chosen_route)"); PreparedStatement delSeats = conn.prepareStatement("DELETE FROM booked_seats WHERE schedule_id=?"); PreparedStatement insSeat = conn.prepareStatement("INSERT INTO booked_seats (schedule_id, seat_number) VALUES (?, ?)")) {
 
                     for (VanGoKiosk.Schedule s : schedules) {
                         String routeCsv = s.getChosenRoute() != null ? String.join("|", s.getChosenRoute()) : "";
@@ -140,9 +137,8 @@ public class DatabaseManager {
                     insSeat.executeBatch();
                 }
 
-                try (Statement st = conn.createStatement();
-                     PreparedStatement psQ = conn.prepareStatement(
-                             "INSERT INTO driver_queue (destination, queue_order, van_id, queue_date) VALUES (?, ?, ?, ?)")) {
+                try (Statement st = conn.createStatement(); PreparedStatement psQ = conn.prepareStatement(
+                        "INSERT INTO driver_queue (destination, queue_order, van_id, queue_date) VALUES (?, ?, ?, ?)")) {
                     st.executeUpdate("DELETE FROM driver_queue");
                     for (Map.Entry<String, Deque<VanGoKiosk.Van>> entry : driverQueue.getAllQueues().entrySet()) {
                         String dest = entry.getKey();
@@ -160,9 +156,9 @@ public class DatabaseManager {
                 }
 
                 try (PreparedStatement psB = conn.prepareStatement(
-                        "INSERT INTO bookings (reference_no, schedule_id, selected_seats, passenger_name, " +
-                        "passenger_contact, total_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE status=VALUES(status), total_amount=VALUES(total_amount)")) {
+                        "INSERT INTO bookings (reference_no, schedule_id, selected_seats, passenger_name, "
+                        + "passenger_contact, total_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE status=VALUES(status), total_amount=VALUES(total_amount)")) {
                     for (VanGoKiosk.Booking b : bookings.values()) {
                         String seatsStr = b.getSelectedSeats().toString();
                         psB.setString(1, b.getReferenceNo());
@@ -211,8 +207,7 @@ public class DatabaseManager {
         Map<String, VanGoKiosk.Schedule> scheduleMap = new LinkedHashMap<>();
 
         try (Connection conn = getConnection()) {
-            try (Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT id, name, license_no, phone FROM drivers")) {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT id, name, license_no, phone FROM drivers")) {
                 while (rs.next()) {
                     VanGoKiosk.Driver d = new VanGoKiosk.Driver(
                             rs.getString("id"), rs.getString("name"),
@@ -222,9 +217,8 @@ public class DatabaseManager {
                 }
             }
 
-            try (Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT id, model, plate_number, capacity, driver_id, image_path, trips_completed_today FROM vans")) {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(
+                    "SELECT id, model, plate_number, capacity, driver_id, image_path, trips_completed_today FROM vans")) {
                 while (rs.next()) {
                     VanGoKiosk.Driver d = driverMap.get(rs.getString("driver_id"));
                     VanGoKiosk.Van v = new VanGoKiosk.Van(
@@ -238,20 +232,20 @@ public class DatabaseManager {
                 }
             }
 
-            try (Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT stop_name, fare FROM stop_fares")) {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT stop_name, fare FROM stop_fares")) {
                 while (rs.next()) {
                     stopFares.put(rs.getString("stop_name"), rs.getDouble("fare"));
                 }
             }
 
-            try (Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT id, destination, departure_time, fare, van_id, state, " +
-                         "driver_departure_requested, rejection_reason, dispatched_at, chosen_route FROM schedules")) {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(
+                    "SELECT id, destination, departure_time, fare, van_id, state, "
+                    + "driver_departure_requested, rejection_reason, dispatched_at, chosen_route FROM schedules")) {
                 while (rs.next()) {
                     VanGoKiosk.Van v = vanMap.get(rs.getString("van_id"));
-                    if (v == null) continue;
+                    if (v == null) {
+                        continue;
+                    }
                     VanGoKiosk.Schedule s = new VanGoKiosk.Schedule(
                             rs.getString("id"), rs.getString("destination"),
                             rs.getString("departure_time"), rs.getDouble("fare"), v);
@@ -272,8 +266,7 @@ public class DatabaseManager {
                 }
             }
 
-            try (Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT schedule_id, seat_number FROM booked_seats")) {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT schedule_id, seat_number FROM booked_seats")) {
                 while (rs.next()) {
                     VanGoKiosk.Schedule s = scheduleMap.get(rs.getString("schedule_id"));
                     if (s != null) {
@@ -282,9 +275,8 @@ public class DatabaseManager {
                 }
             }
 
-            try (Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT destination, van_id, queue_date FROM driver_queue ORDER BY destination, queue_order ASC")) {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(
+                    "SELECT destination, van_id, queue_date FROM driver_queue ORDER BY destination, queue_order ASC")) {
                 while (rs.next()) {
                     String dest = rs.getString("destination");
                     VanGoKiosk.Van v = vanMap.get(rs.getString("van_id"));
@@ -298,13 +290,14 @@ public class DatabaseManager {
                 }
             }
 
-            try (Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT reference_no, schedule_id, selected_seats, passenger_name, " +
-                         "passenger_contact, total_amount, status FROM bookings")) {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(
+                    "SELECT reference_no, schedule_id, selected_seats, passenger_name, "
+                    + "passenger_contact, total_amount, status FROM bookings")) {
                 while (rs.next()) {
                     VanGoKiosk.Schedule s = scheduleMap.get(rs.getString("schedule_id"));
-                    if (s == null) continue;
+                    if (s == null) {
+                        continue;
+                    }
                     List<Integer> seats = new ArrayList<>();
                     String cleaned = rs.getString("selected_seats").replace("[", "").replace("]", "").trim();
                     if (!cleaned.isEmpty()) {
@@ -322,6 +315,44 @@ public class DatabaseManager {
             }
         } catch (SQLException ex) {
             showDbError("Database Load Error", ex);
+        }
+    }
+
+    public static void recordDispatchAndDequeue(String scheduleId, String queueDate, String route,
+            String vanPlate, String driverName, int seatsBooked, int capacity) {
+        String insertLog = "INSERT INTO dispatch_logs "
+                + "(schedule_id, queue_date, route, van_plate, driver_name, seats_booked, capacity, dispatched_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, NOW())";
+        String deleteQueue = "DELETE FROM driver_queue WHERE schedule_id = ? AND queue_date = ?";
+        String markSchedule = "UPDATE schedules SET status = 'DISPATCHED' WHERE id = ?";
+
+        try (Connection conn = getConnection()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement logPs = conn.prepareStatement(insertLog); PreparedStatement qPs = conn.prepareStatement(deleteQueue); PreparedStatement sPs = conn.prepareStatement(markSchedule)) {
+                logPs.setString(1, scheduleId);
+                logPs.setString(2, queueDate);
+                logPs.setString(3, route);
+                logPs.setString(4, vanPlate);
+                logPs.setString(5, driverName);
+                logPs.setInt(6, seatsBooked);
+                logPs.setInt(7, capacity);
+                logPs.executeUpdate();
+
+                qPs.setString(1, scheduleId);
+                qPs.setString(2, queueDate);
+                qPs.executeUpdate();
+
+                sPs.setString(1, scheduleId);
+                sPs.executeUpdate();
+                conn.commit();
+            } catch (SQLException ex) {
+                conn.rollback();
+                throw ex;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        } catch (SQLException ex) {
+            showDbError("Dispatch Log / Dequeue Failed", ex);
         }
     }
 }

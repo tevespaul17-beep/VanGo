@@ -1,3 +1,4 @@
+
 import java.awt.*;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
@@ -179,7 +180,7 @@ public class VanGoModernUI {
     }
 
     public static <T> void styleComboBox(JComboBox<T> combo) {
-        combo.setFont(font(13, Font.BOLD));
+        combo.setFont(font(14, Font.BOLD));
         combo.setForeground(NAVY);
         combo.setBackground(SURFACE);
         combo.setFocusable(false);
@@ -214,46 +215,53 @@ public class VanGoModernUI {
     }
 
     public static void styleTable(JTable table) {
-        table.setFont(font(13, Font.PLAIN));
-        table.setForeground(TEXT);
-        table.setBackground(SURFACE);
-        table.setRowHeight(42);
-        table.setShowGrid(false);
-        table.setIntercellSpacing(new Dimension(0, 0));
-        table.setSelectionBackground(ORANGE_SOFT);
-        table.setSelectionForeground(NAVY);
+        table.setFont(VanGoTheme.font(13, Font.PLAIN));
+        table.setForeground(VanGoTheme.TEXT);
+        table.setBackground(Color.WHITE);
+        table.setRowHeight(40);
+        table.setShowHorizontalLines(true);
+        table.setShowVerticalLines(false);
+        table.setGridColor(VanGoTheme.BORDER);
+        table.setIntercellSpacing(new Dimension(0, 1));
         table.setFillsViewportHeight(true);
 
-        JTableHeader header = table.getTableHeader();
-        header.setFont(font(11, Font.BOLD));
-        header.setForeground(TEXT_MUTED);
-        header.setBackground(SURFACE_ALT);
-        header.setPreferredSize(new Dimension(0, 38));
-        header.setReorderingAllowed(false);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setRowSelectionAllowed(true);
+        table.setColumnSelectionAllowed(false);
+        Color selectBg = new Color(0xE2E8F0);
+        Color selectFg = VanGoTheme.NAVY;
+        table.setSelectionBackground(selectBg);
+        table.setSelectionForeground(selectFg);
 
-        DefaultTableCellRenderer cellRenderer = new DefaultTableCellRenderer() {
+        DefaultTableCellRenderer rowRenderer = new DefaultTableCellRenderer() {
             @Override
-            public Component getTableCellRendererComponent(JTable tbl, Object val, boolean isSelected,
-                                                          boolean hasFocus, int row, int column) {
-                Component c = super.getTableCellRendererComponent(tbl, val, isSelected, hasFocus, row, column);
-                if (c instanceof JComponent) {
-                    ((JComponent) c).setBorder(new EmptyBorder(0, 12, 0, 12));
-                }
-                if (!isSelected) {
-                    c.setBackground(row % 2 == 0 ? SURFACE : new Color(0xFAFBFD));
-                    c.setForeground(column == 0 ? NAVY : TEXT);
+            public Component getTableCellRendererComponent(
+                    JTable t, Object value, boolean isSelected, boolean hasFocus, int row, int col) {
+                super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, col);
+                setBorder(new EmptyBorder(0, 12, 0, 12));
+
+                if (isSelected) {
+                    setBackground(selectBg);
+                    setForeground(selectFg);
+                    setFont(VanGoTheme.font(13, Font.BOLD));
                 } else {
-                    c.setBackground(ORANGE_SOFT);
-                    c.setForeground(NAVY);
+                    setBackground(row % 2 == 0 ? Color.WHITE : new Color(0xF8FAFC));
+                    setForeground(VanGoTheme.TEXT);
+                    setFont(col == 0
+                            ? VanGoTheme.font(13, Font.BOLD)
+                            : VanGoTheme.font(13, Font.PLAIN));
                 }
-                setFont(column == 0 ? font(13, Font.BOLD) : font(13, Font.PLAIN));
-                return c;
+                return this;
             }
         };
+        table.setDefaultRenderer(Object.class, rowRenderer);
 
-        for (int i = 0; i < table.getColumnCount(); i++) {
-            table.getColumnModel().getColumn(i).setCellRenderer(cellRenderer);
-        }
+        JTableHeader header = table.getTableHeader();
+        header.setFont(VanGoTheme.font(12, Font.BOLD));
+        header.setForeground(VanGoTheme.NAVY);
+        header.setBackground(new Color(0xF1F5F9));
+        header.setPreferredSize(new Dimension(0, 38));
+        header.setReorderingAllowed(false);
     }
 
     public static JScrollPane wrapTable(JTable table) {
@@ -343,43 +351,73 @@ public class VanGoModernUI {
     }
 
     public static boolean confirm(Component parent, String title, String message, String confirmLabel, String cancelLabel) {
+        Window owner = parent instanceof Window w ? w : SwingUtilities.getWindowAncestor(parent);
+        JDialog dialog = new JDialog(owner, title, Dialog.ModalityType.APPLICATION_MODAL);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+
         final boolean[] result = {false};
-        JDialog dialog = createDialogShell(parent, title, "CONFIRM", ORANGE, 480, 290);
 
-        JPanel body = createRoundedCard(16, 18);
-        body.setLayout(new BorderLayout());
-        String html = "<html><div style='width:400px; color:#334155; font-size:13px; line-height:1.5;'>"
-                + escapeHtml(message) + "</div></html>";
-        JLabel lblMsg = new JLabel(html);
-        body.add(lblMsg, BorderLayout.CENTER);
+        JPanel root = new JPanel(new BorderLayout(0, 14));
+        root.setBackground(VanGoTheme.BG);
+        root.setBorder(new EmptyBorder(18, 22, 18, 22));
 
-        JPanel wrapper = new JPanel(new BorderLayout());
-        wrapper.setOpaque(false);
-        wrapper.setBorder(new EmptyBorder(0, 18, 0, 18));
-        wrapper.add(body, BorderLayout.CENTER);
+        JLabel badge = new JLabel("CONFIRM");
+        badge.setFont(VanGoTheme.font(11, Font.BOLD));
+        badge.setForeground(VanGoTheme.ORANGE);
 
-        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 0));
-        footer.setOpaque(false);
-        footer.setBorder(new EmptyBorder(0, 18, 16, 18));
+        JLabel heading = new JLabel(title);
+        heading.setFont(VanGoTheme.h2());
+        heading.setForeground(VanGoTheme.NAVY);
 
-        JButton btnCancel = createSecondaryButton(cancelLabel);
+        JPanel header = new JPanel();
+        header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
+        header.setOpaque(false);
+        header.add(badge);
+        header.add(Box.createRigidArea(new Dimension(0, 4)));
+        header.add(heading);
+
+        JPanel msgCard = createRoundedCard(14, 16);
+        msgCard.setLayout(new BorderLayout());
+
+        JTextArea txtMsg = new JTextArea(message);
+        txtMsg.setEditable(false);
+        txtMsg.setFocusable(false);
+        txtMsg.setOpaque(false);
+        txtMsg.setLineWrap(true);
+        txtMsg.setWrapStyleWord(true);
+        txtMsg.setFont(VanGoTheme.font(15, Font.PLAIN));
+        txtMsg.setForeground(VanGoTheme.TEXT);
+        txtMsg.setColumns(34);
+        txtMsg.setBorder(new EmptyBorder(2, 2, 2, 2));
+        msgCard.add(txtMsg, BorderLayout.CENTER);
+
+        ClarityButton btnCancel = new ClarityButton(cancelLabel, VanGoTheme.SURFACE, VanGoTheme.NAVY, VanGoTheme.BORDER, 14);
+        btnCancel.setPreferredSize(new Dimension(120, 44));
         btnCancel.addActionListener(e -> {
             result[0] = false;
             dialog.dispose();
         });
 
-        ClarityButton btnConfirm = new ClarityButton(confirmLabel, ORANGE, Color.WHITE, ORANGE, 13);
-        btnConfirm.setPreferredSize(new Dimension(170, 42));
-        btnConfirm.addActionListener(e -> {
+        ClarityButton btnOk = new ClarityButton(confirmLabel, VanGoTheme.ORANGE, Color.WHITE, VanGoTheme.ORANGE, 14);
+        btnOk.setPreferredSize(new Dimension(180, 44));
+        btnOk.addActionListener(e -> {
             result[0] = true;
             dialog.dispose();
         });
 
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        footer.setOpaque(false);
         footer.add(btnCancel);
-        footer.add(btnConfirm);
+        footer.add(btnOk);
 
-        dialog.getContentPane().add(wrapper, BorderLayout.CENTER);
-        dialog.getContentPane().add(footer, BorderLayout.SOUTH);
+        root.add(header, BorderLayout.NORTH);
+        root.add(msgCard, BorderLayout.CENTER);
+        root.add(footer, BorderLayout.SOUTH);
+
+        dialog.setContentPane(root);
+        dialog.pack();
+        dialog.setMinimumSize(new Dimension(480, dialog.getHeight()));
+        dialog.setLocationRelativeTo(owner);
         dialog.setVisible(true);
         return result[0];
     }
